@@ -116,6 +116,11 @@ jobs:
                 .split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
               const conflictRe = /<<<<<<< [^\r\n]*\r?\n([ \t]*"version":\s*"[^"]+",?\r?\n)=======\r?\n([ \t]*"version":\s*"[^"]+",?\r?\n)>>>>>>> [^\r\n]*/g;
               for (const file of unmerged) {
+                if (file === "README.md") {
+                  cp.execFileSync("git", ["checkout", "--ours", "README.md"]);
+                  cp.execFileSync("git", ["add", "README.md"]);
+                  continue;
+                }
                 if (!allowed.has(file)) continue;
                 let text = fs.readFileSync(file, "utf8");
                 const replaced = text.replace(conflictRe, (_m, ours) => ours.replace(/"version":\s*"[^"]+"/, `"version": "${nextVer}"`));
