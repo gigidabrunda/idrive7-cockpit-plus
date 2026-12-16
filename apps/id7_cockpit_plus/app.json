@@ -2,7 +2,7 @@
   "id": "id7_cockpit_plus",
   "title": "Cockpit+",
   "description": "Cockpit+ for BMW iDrive 7 (KOMBI4 + HUD): calibrated KOMBI4 bezel SDF FullView with 340/7 halo & custom fade width, symmetric Center Small Map (0x203), Pure Stock 0x100+0x200 mode, smooth BC card cycling, raised 5AU turn card & ETA pill, and bold HUD navigation",
-  "version": "0.9.29",
+  "version": "0.9.30",
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "idrive7-cockpit-plus",
@@ -305,6 +305,7 @@
       "settings": [
         "enabled",
         "displayTarget",
+        "phoneCallYield",
         "vehicle",
         "uiLanguage",
         "unitSystem",
@@ -623,6 +624,12 @@
           "HUD only"
         ]
       ]
+    },
+    {
+      "key": "phoneCallYield",
+      "label": "Yield cluster during phone calls",
+      "type": "bool",
+      "default": true
     },
     {
       "key": "uiLanguage",

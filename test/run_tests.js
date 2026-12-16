@@ -48,7 +48,7 @@ const {
     LayoutStore, DEFAULT_LAYOUT, LOCKED_WIDGETS, mergeExternalLayout,
 } = require(path.join(APP_DIR, 'layout_config'));
 const {
-    SignalHub, FastKw, LeadVehicleTracker, decodeStatusBattery2, decodeCabinTemp,
+    SignalHub, FastKw, LeadVehicleTracker, decodeStatusBattery2, decodeCabinTemp, decodeCallState,
     createHvacState, feedHvacClimate2, feedHvacClimateMaster, resolveHvacMode,
     calcCarClockOffsetMin,
     computeFrictionBrake, computeChargingState, computeIceBatteryCharge, decodeIceStartReason,
@@ -4943,6 +4943,148 @@ function inBox(x, y, box) {
         assert.strictEqual(dStop.fuelBarLPer100km, null, 'Stopped (---) transition must update curved bar immediately');
         rDamp.close();
         fs.rmSync(tmpEffD, { recursive: true, force: true });
+    });
+
+    /* 40. FullView Host-Anchor (#34), CallState Hardening & phoneCallYield Toggle (#31) */
+    await test('FullView host_anchor (#34), decodeCallState hardening & phoneCallYield toggle (#31)', () => {
+        const { EventEmitter } = require('events');
+
+        // 1. decodeCallState hardening: negative/terminal strings and out-of-range ints return 0
+        ['INACTIVE', 'NO_ACTIVE_CALL', 'NOT_ACTIVE', 'UNCONNECTED', 'NOT_CONNECTED', 'TERMINATED', 'ENDED', 'END_CALL', 'CLEARED', 'RELEASED', 'HANGUP', 'HUNG_UP', 'DISCONNECTED', 'IDLE', 'NONE', 'OFF', 'UNKNOWN', 'INVALID', '0', '5', '255', 0, 5, 255].forEach((val) => {
+            assert.strictEqual(decodeCallState(val), 0, 'Expected 0 for callState=' + JSON.stringify(val));
+        });
+        assert.strictEqual(decodeCallState('INCOMING'), 1);
+        assert.strictEqual(decodeCallState('ACTIVE'), 2);
+        assert.strictEqual(decodeCallState('DIALING'), 3);
+        assert.strictEqual(decodeCallState('HELD'), 4);
+
+        // Verify ConnectivityAggregator watch passes pollMs: 5000
+        let aggOpts = null;
+        const aggHub = new SignalHub({
+            log: { info: () => {}, warn: () => {}, error: () => {} },
+            spec: JSON.parse(fs.readFileSync(path.join(APP_DIR, 'app.json'), 'utf8')),
+            signals: {
+                watch(iface, _inst, _handlers, _log, extraOpts) {
+                    if (iface === 'de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator') {
+                        aggOpts = extraOpts;
+                    }
+                    return Promise.resolve({ shutdown() {} });
+                },
+            },
+        });
+        aggHub.start();
+        assert(aggOpts && aggOpts.pollMs === 5000, 'ConnectivityAggregator must enable 5000ms pollMs');
+        aggHub.stop();
+
+        // 2. Mock ClusterRender with hostMask=1 to test host_anchor & phone call yield/recovery
+        const hostCalls = [];
+        const unhostCalls = [];
+        const created = [];
+        class AnchorCR extends EventEmitter {
+            constructor() { super(); this._n = 1; }
+            connect() {}
+            close() {}
+            image(o) { const id = this._n++; created.push(Object.assign({ id }, o)); return id; }
+            pixels() { return true; }
+            set() {}
+            drop() {}
+            host(t, opts) { hostCalls.push({ t, opts }); }
+            unhost(t) { unhostCalls.push(t); }
+        }
+        const tmpAnch = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-anchor-'));
+        const wazeFile = path.join(tmpAnch, 'waze.json');
+        fs.writeFileSync(wazeFile, JSON.stringify({ state: 'idle', target: 'panel' }));
+        const rAnch = new OverlayRenderer({ ClusterRender: AnchorCR, allowPanel: true, wazeStatusPath: wazeFile });
+        rAnch.connect();
+        rAnch.cr.emit('ready');
+        rAnch.ready = true;
+        rAnch.crHostMask = true;
+        rAnch.hostingState = 'waiting';
+
+        const minimalCfg = {
+            enabled: true,
+            displayTarget: 'cluster',
+            mapHostMode: 'fullview_dials',
+            widgetMedia: false,
+            widgetTrip: false,
+            widgetTpms: false,
+            smartAlerts: false,
+            clusterSpeedOverlay: 'auto',
+            clusterTurnCard: false,
+            clusterEtaPill: false,
+            cornerLeftDisplay: 'off',
+            cornerRightDisplay: 'off',
+            brakeIndicator: 'off',
+            cabinTempDisplay: false,
+            hvSocGauge: false,
+            gearDisplay: 'off',
+            belowSpeedLine1: 'off',
+            belowSpeedLine2: 'off',
+        };
+        const minModel = {
+            units: unitsMod.METRIC_PRESET,
+            profile: { vehicleType: 'ice', engineOn: true, mode: 'ice_drive', isEv: false, isCold: false, alert: null },
+            efficiency: { evKmPerKwh: null, fuelLPer100km: 7.5, isDfco: false },
+            telemetry: {
+                speedKmh: 0, rpm: 700, stage: 'P', program: 'D', gear: null,
+                callState: 0, callActive: false, callRinging: false, callEndedAt: 0, callHoldActive: false,
+            },
+        };
+
+        // Startup with all widgets/alerts disabled & hostingState='waiting' -> host_anchor keeps panel eligible
+        rAnch.render(minModel, minimalCfg, 1000);
+        assert.strictEqual(rAnch.lastSummary.panelAllowed, true);
+        assert.strictEqual(rAnch.lastSummary.hostModeActive, 'fullview_dials');
+        assert(rAnch.layers.host_anchor && rAnch.layers.host_anchor.visible === true, 'host_anchor must be visible in minimal FullView');
+        const ha = rAnch.layers.host_anchor;
+        const hr = rAnch._fullviewHostRect();
+        assert(ha.rect.x >= hr.x && ha.rect.x + ha.rect.w <= hr.x + hr.w);
+        assert(ha.rect.y >= hr.y && ha.rect.y + ha.rect.h <= hr.y + hr.h);
+        assert(Array.from(ha.cv.d).every((b) => b === 0), 'host_anchor pixels must be 100% transparent (alpha=0)');
+        const haCreated = created.find((l) => l.w === ha.rect.w && l.h === ha.rect.h && l.z === 1);
+        assert(haCreated && haCreated.target === 'panel' && haCreated.contend === false);
+        assert.strictEqual(hostCalls.length, 1);
+
+        // Native mode hides host_anchor and unhosts
+        rAnch.render(minModel, Object.assign({}, minimalCfg, { mapHostMode: 'native' }), 2000);
+        assert.strictEqual(rAnch.layers.host_anchor.visible, false);
+        assert.strictEqual(unhostCalls.length, 1);
+
+        // Back to FullView -> host_anchor visible again and re-hosts
+        rAnch.render(minModel, minimalCfg, 3000);
+        assert.strictEqual(rAnch.layers.host_anchor.visible, true);
+        assert.strictEqual(hostCalls.length, 2);
+
+        // Active phone call with phoneCallYield=true (default) -> yields panel, hides host_anchor, unhosts
+        const callModel = Object.assign({}, minModel, {
+            telemetry: Object.assign({}, minModel.telemetry, { callState: 2, callActive: true, callRinging: false, callHoldActive: true }),
+        });
+        rAnch.render(callModel, minimalCfg, 4000);
+        assert.strictEqual(rAnch.lastSummary.phoneCallYield, true);
+        assert.strictEqual(rAnch.lastSummary.panelAllowed, false);
+        assert.strictEqual(rAnch.layers.host_anchor.visible, false);
+        assert.strictEqual(unhostCalls.length, 2);
+
+        // Call ends -> panelAllowed returns, host_anchor visible, and map re-hosts onto panel
+        rAnch.render(minModel, minimalCfg, 7000);
+        assert.strictEqual(rAnch.lastSummary.phoneCallYield, false);
+        assert.strictEqual(rAnch.lastSummary.panelAllowed, true);
+        assert.strictEqual(rAnch.layers.host_anchor.visible, true);
+        assert.strictEqual(hostCalls.length, 3);
+
+        // phoneCallYield=false -> keeps FullView & HUD visible even during ringing/active call
+        const ringModel = Object.assign({}, minModel, {
+            telemetry: Object.assign({}, minModel.telemetry, { callState: 1, callActive: true, callRinging: true, callHoldActive: true }),
+        });
+        rAnch.render(ringModel, Object.assign({}, minimalCfg, { displayTarget: 'both', hudLine1: 'gear', phoneCallYield: false }), 8000);
+        assert.strictEqual(rAnch.lastSummary.phoneCallYield, false);
+        assert.strictEqual(rAnch.lastSummary.hudCallYield, false);
+        assert.strictEqual(rAnch.lastSummary.panelAllowed, true);
+        assert.strictEqual(rAnch.layers.host_anchor.visible, true);
+        assert.strictEqual(unhostCalls.length, 2);
+
+        rAnch.close();
+        fs.rmSync(tmpAnch, { recursive: true, force: true });
     });
 
     console.log('\nAll ' + passed + ' tests passed.');

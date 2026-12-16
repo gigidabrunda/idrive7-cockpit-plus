@@ -1878,12 +1878,24 @@ function decodeCallState(v) {
     }
     if (typeof v === 'number' && isFinite(v)) {
         const n = Math.round(v);
-        return (n >= 0 && n <= 4) ? n : null;
+        return (n >= 1 && n <= 4) ? n : 0;
     }
     const s = String(v).trim().toUpperCase();
     if (!s) return null;
-    if (/^[0-4]$/.test(s)) return Number(s);
-    if (s.indexOf('DISCONNECT') !== -1 || s === 'IDLE' || s === 'NONE' || s === 'NO_CALL') return 0;
+    if (/^\d+$/.test(s)) {
+        const n = Number(s);
+        return (n >= 1 && n <= 4) ? n : 0;
+    }
+    if (s.indexOf('INACTIVE') !== -1 || s.indexOf('NO_ACTIVE') !== -1 || s.indexOf('NOT_ACTIVE') !== -1 ||
+        s.indexOf('UNCONNECT') !== -1 || s.indexOf('NOT_CONNECT') !== -1 ||
+        s.indexOf('DISCONNECT') !== -1 || s.indexOf('TERMINAT') !== -1 ||
+        s.indexOf('ENDED') !== -1 || s.indexOf('END_CALL') !== -1 ||
+        s.indexOf('CLEARED') !== -1 || s.indexOf('RELEASED') !== -1 ||
+        s.indexOf('HANGUP') !== -1 || s.indexOf('HUNG') !== -1 ||
+        s.indexOf('NO_CALL') !== -1 || s === 'IDLE' || s === 'NONE' ||
+        s === 'OFF' || s === 'UNKNOWN' || s === 'INVALID') {
+        return 0;
+    }
     if (s.indexOf('INCOMING') !== -1 || s.indexOf('RING') !== -1 || s.indexOf('ALERT') !== -1) return 1;
     if (s.indexOf('ACTIVE') !== -1 || s.indexOf('CONNECT') !== -1 || s.indexOf('TALK') !== -1) return 2;
     if (s.indexOf('DIAL') !== -1 || s.indexOf('OUTGOING') !== -1 || s.indexOf('CALLING') !== -1) return 3;
@@ -2476,6 +2488,7 @@ class SignalHub {
 
         watch('de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator', {
             aggregatedCallState: (v) => {
+                this.live.rawCallState = v;
                 const st = decodeCallState(v);
                 if (st === null) return;
                 const prev = this.callState;
@@ -2492,7 +2505,7 @@ class SignalHub {
                     try { this.onCallStateChange(st, prev); } catch (e) { /* ignore listener error */ }
                 }
             },
-        });
+        }, { pollMs: 5000 });
 
         watchInst('de.bmw.infotainment.hmi.hmicontext.HMIContext', 'HMI_CID', {
             currentDisplayLanguage: (v) => {
@@ -3598,6 +3611,7 @@ class SignalHub {
             d.sailing = false;
             d.bcRawDiag = 'DEMO';
             d.callState = effCallState;
+            d.rawCallState = this.live.rawCallState !== undefined ? this.live.rawCallState : null;
             d.callActive = callActive;
             d.callRinging = callRinging;
             d.callEndedAt = callEndedAt;
@@ -3778,6 +3792,7 @@ class SignalHub {
             xdriveFrontPct: l.xdriveFrontPct !== undefined ? l.xdriveFrontPct : null,
             tpms: l.tpms || {},
             callState: effCallState,
+            rawCallState: l.rawCallState !== undefined ? l.rawCallState : null,
             callActive,
             callRinging,
             callEndedAt,

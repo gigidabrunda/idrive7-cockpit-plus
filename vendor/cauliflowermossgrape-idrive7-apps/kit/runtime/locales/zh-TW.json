@@ -456,5 +456,6 @@
   "HOT": "偏熱",
   "WARM": "偏高",
   "COLD": "偏冷",
-  "HV": "高壓"
+  "HV": "高壓",
+  "Yield cluster during phone calls": "通話時避讓儀表顯示"
 }

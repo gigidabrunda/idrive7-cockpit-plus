@@ -274,9 +274,10 @@ const MAP_RIGHT_RECT = { x: 680, y: 374, w: 228, h: 74 };
 const MAP_TURN_CARD_BASE = { x: 354, y: 12, w: 380, h: 90 };
 const MAP_ETA_PILL_BASE = { x: 364, y: 422, w: 360, h: 44 };
 
+const HOST_ANCHOR_RECT = { x: 958, y: 340, w: 2, h: 2 };
 const CLUSTER_LAYER_NAMES = ['below_speed', 'gear_d', 'brake_rail', 'corner_left', 'corner_right'];
 const PANEL_ALL_LAYERS = [
-    'below_speed', 'gear_d', 'gear_badge', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right',
+    'host_anchor', 'below_speed', 'gear_d', 'gear_badge', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right',
     'hv_soc_gauge', 'right_widget', 'speed', 'guidance_turn_card', 'eta_pill',
 ];
 const MAP_LAYER_NAMES = ['map_speed', 'map_left', 'map_right'];
@@ -1484,10 +1485,13 @@ class OverlayRenderer {
         this._standbyRescueActive = false;
         this.standbyRescue = false;
         const nativePanelReleased = Boolean(basePanelAvailable && !isOuterOnlyMode && isPureNativeMode);
-        const phoneCallYield = Boolean(t.callHoldActive || t.callActive);
+        const yieldOnCall = s.phoneCallYield !== false;
+        const phoneCallYield = Boolean(yieldOnCall && (t.callHoldActive || t.callActive));
         const hudCallYield = Boolean(
-            t.callRinging ||
-            (typeof t.callEndedAt === 'number' && t.callEndedAt > 0 && now >= t.callEndedAt && (now - t.callEndedAt) < 2000)
+            yieldOnCall && (
+                t.callRinging ||
+                (typeof t.callEndedAt === 'number' && t.callEndedAt > 0 && now >= t.callEndedAt && (now - t.callEndedAt) < 2000)
+            )
         );
         let panelAllowed = false;
         let showMapOverlay = false;
@@ -1840,6 +1844,21 @@ class OverlayRenderer {
 
         // 1. CLUSTER PANEL LAYERS (slot 0x203)
         if (panelAllowed) {
+            // 1.0 Transparent 2x2 anchor inside _fullviewHostRect() so cluster-render keeps
+            // FullView map hosting eligible even when all widgets and alerts are turned off.
+            if (this.hostModeActive === 'fullview_dials') {
+                const lHa = this._ensureOrLocal('host_anchor', Object.assign({
+                    target: 'panel', klass: 'overlay', visible: true, z: 1, contend: false,
+                }, HOST_ANCHOR_RECT));
+                if (!lHa.prevBuf) {
+                    lHa.cv.clear(COL.clear);
+                }
+                this._setVisible('host_anchor', true);
+                this._upload('host_anchor');
+            } else {
+                this._setVisible('host_anchor', false);
+            }
+
             // 1a. Zone 1: Below Speed Indicator (392..606, 445..529; clear gap under speed & above traffic light sign)
             if (showBelowSpeed) {
                 const bsRect = resolveWidgetRect(layoutState, 'below_speed', BELOW_SPEED_BASE, cx, cy, {
