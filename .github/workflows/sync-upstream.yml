@@ -1,0 +1,248 @@
+name: Sync from Upstream & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_branch:
+        description: "Upstream branch in Hyperionism/idrive7-cockpit-plus"
+        required: false
+        default: "main"
+        type: string
+      publish_release:
+        description: "Automatically trigger Build and Publish MGU Store Release after syncing"
+        required: false
+        default: true
+        type: boolean
+      force_release:
+        description: "Trigger Release build even if already up to date with upstream"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout fork repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch upstream and check sync status
+        id: check
+        env:
+          UPSTREAM_BRANCH: ${{ inputs.upstream_branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream https://github.com/Hyperionism/idrive7-cockpit-plus.git
+          git fetch upstream "$UPSTREAM_BRANCH"
+
+          UPSTREAM_SHA=$(git rev-parse "upstream/$UPSTREAM_BRANCH")
+          UPSTREAM_SHA_SHORT=$(git rev-parse --short "upstream/$UPSTREAM_BRANCH")
+          OUR_VER=$(node -e "console.log(require('./apps/id7_cockpit_plus/app.json').version)")
+          UPSTREAM_VER=$(git show "upstream/$UPSTREAM_BRANCH:apps/id7_cockpit_plus/app.json" | node -e "const fs=require('fs'); console.log(JSON.parse(fs.readFileSync(0,'utf8')).version)")
+
+          if git merge-base --is-ancestor "upstream/$UPSTREAM_BRANCH" HEAD; then
+            NEEDS_SYNC="false"
+          else
+            NEEDS_SYNC="true"
+          fi
+
+          echo "needs_sync=$NEEDS_SYNC" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha_short=$UPSTREAM_SHA_SHORT" >> "$GITHUB_OUTPUT"
+          echo "upstream_ver=$UPSTREAM_VER" >> "$GITHUB_OUTPUT"
+          echo "our_ver=$OUR_VER" >> "$GITHUB_OUTPUT"
+          echo "needs_sync=$NEEDS_SYNC upstream_sha=$UPSTREAM_SHA_SHORT upstream_ver=$UPSTREAM_VER our_ver=$OUR_VER"
+
+      - name: Merge upstream and auto-resolve version conflicts
+        id: merge
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          UPSTREAM_BRANCH: ${{ inputs.upstream_branch }}
+          UPSTREAM_VER: ${{ steps.check.outputs.upstream_ver }}
+          OUR_VER: ${{ steps.check.outputs.our_ver }}
+        run: |
+          NEXT_VER=$(node -e "
+            const parse = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
+            const u = parse(process.env.UPSTREAM_VER);
+            const o = parse(process.env.OUR_VER);
+            let cmp = 0;
+            for (let i = 0; i < 3; i++) {
+              if (u[i] !== o[i]) { cmp = u[i] > o[i] ? 1 : -1; break; }
+            }
+            if (cmp > 0) {
+              console.log(process.env.UPSTREAM_VER);
+            } else {
+              console.log([o[0], o[1], o[2] + 1].join('.'));
+            }
+          ")
+          echo "Computed next_ver=$NEXT_VER"
+
+          set +e
+          git merge --no-commit --no-ff "upstream/$UPSTREAM_BRANCH"
+          MERGE_EXIT=$?
+          set -e
+
+          if [ "$MERGE_EXIT" -ne 0 ]; then
+            NEXT_VER="$NEXT_VER" node -e '
+              const fs = require("fs");
+              const cp = require("child_process");
+              const nextVer = process.env.NEXT_VER;
+              const allowed = new Set(["apps/id7_cockpit_plus/app.json", "mgu-repo.json", "package.json"]);
+              const unmerged = cp.execSync("git diff --name-only --diff-filter=U", { encoding: "utf8" })
+                .split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+              const conflictRe = /<<<<<<< [^\r\n]*\r?\n([ \t]*"version":\s*"[^"]+",?\r?\n)=======\r?\n([ \t]*"version":\s*"[^"]+",?\r?\n)>>>>>>> [^\r\n]*/g;
+              for (const file of unmerged) {
+                if (!allowed.has(file)) continue;
+                let text = fs.readFileSync(file, "utf8");
+                const replaced = text.replace(conflictRe, (_m, ours) => ours.replace(/"version":\s*"[^"]+"/, `"version": "${nextVer}"`));
+                if (!/^<<<<<<< |^=======$|^>>>>>>> /m.test(replaced)) {
+                  fs.writeFileSync(file, replaced, "utf8");
+                  cp.execFileSync("git", ["add", file]);
+                }
+              }
+            '
+          fi
+
+          REMAINING=$(git diff --name-only --diff-filter=U)
+          if [ -n "$REMAINING" ]; then
+            {
+              echo "### Upstream Sync Conflict"
+              echo ""
+              echo "Automatic merge from \`Hyperionism/idrive7-cockpit-plus\` (\`${UPSTREAM_BRANCH}\`) hit code conflicts in:"
+              echo '```'
+              echo "$REMAINING"
+              echo '```'
+              echo "Resolve locally via \`git fetch upstream && git rebase upstream/${UPSTREAM_BRANCH}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            git merge --abort || true
+            exit 1
+          fi
+
+          NEXT_VER="$NEXT_VER" node -e '
+            const fs = require("fs");
+            const nextVer = process.env.NEXT_VER;
+
+            const appPath = "apps/id7_cockpit_plus/app.json";
+            const app = JSON.parse(fs.readFileSync(appPath, "utf8"));
+            if (app.version !== nextVer) {
+              app.version = nextVer;
+              fs.writeFileSync(appPath, JSON.stringify(app, null, 2) + "\n", "utf8");
+            }
+
+            const repoPath = "mgu-repo.json";
+            const repo = JSON.parse(fs.readFileSync(repoPath, "utf8"));
+            const comp = (repo.components || []).find((c) => c.id === "id7_cockpit_plus");
+            if (comp && comp.version !== nextVer) {
+              comp.version = nextVer;
+              fs.writeFileSync(repoPath, JSON.stringify(repo, null, 2) + "\n", "utf8");
+            }
+
+            const pkgPath = "package.json";
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            if (pkg.version !== nextVer) {
+              pkg.version = nextVer;
+              fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
+            }
+          '
+          git add apps/id7_cockpit_plus/app.json mgu-repo.json package.json
+
+          if git diff --cached --name-only | grep -q '^\.github/workflows/'; then
+            echo "workflows_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "workflows_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "next_ver=$NEXT_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Run full verification suite on synced code
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          REQUIRE_DIST: "1"
+        run: |
+          python3 vendor/cauliflowermossgrape-idrive7-apps/kit/tools/build.py --app-root . --stub-sdk id7_cockpit_plus
+          node test/run_tests.js
+          node test/fullview_companion_test.js
+          rm -rf dist/
+
+      - name: Commit and push synced main branch
+        if: steps.check.outputs.needs_sync == 'true'
+        env:
+          UPSTREAM_SHA_SHORT: ${{ steps.check.outputs.upstream_sha_short }}
+          NEXT_VER: ${{ steps.merge.outputs.next_ver }}
+          WORKFLOWS_CHANGED: ${{ steps.merge.outputs.workflows_changed }}
+        run: |
+          git commit -m "Sync upstream Hyperionism/idrive7-cockpit-plus (${UPSTREAM_SHA_SHORT}, v${NEXT_VER})"
+          if ! git push origin main; then
+            {
+              echo "### Push Failed"
+              echo ""
+              if [ "$WORKFLOWS_CHANGED" = "true" ]; then
+                echo "Upstream modified \`.github/workflows/*\`, which \`GITHUB_TOKEN\` is not permitted to push."
+              else
+                echo "\`git push origin main\` failed."
+              fi
+              echo "Sync locally via \`git fetch upstream && git rebase upstream/main && git push --force-with-lease origin main\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Trigger MGU Store Release workflow
+        if: (steps.check.outputs.needs_sync == 'true' && inputs.publish_release) || inputs.force_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run release.yml --repo "${{ github.repository }}" --ref main
+
+      - name: Write job summary
+        if: always()
+        env:
+          NEEDS_SYNC: ${{ steps.check.outputs.needs_sync }}
+          UPSTREAM_SHA_SHORT: ${{ steps.check.outputs.upstream_sha_short }}
+          UPSTREAM_VER: ${{ steps.check.outputs.upstream_ver }}
+          OUR_VER: ${{ steps.check.outputs.our_ver }}
+          NEXT_VER: ${{ steps.merge.outputs.next_ver }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
+        run: |
+          {
+            echo "### Sync from Upstream Summary"
+            echo ""
+            if [ "$NEEDS_SYNC" = "true" ]; then
+              echo "- **Status:** Synced upstream (\`${UPSTREAM_SHA_SHORT}\`, upstream \`v${UPSTREAM_VER}\`) -> fork \`v${NEXT_VER}\`"
+              if [ "$PUBLISH_RELEASE" = "true" ] || [ "$FORCE_RELEASE" = "true" ]; then
+                echo "- **Release:** Triggered \`Build and Publish MGU Store Release\` on \`main\`"
+              else
+                echo "- **Release:** Skipped (\`publish_release=false\`)"
+              fi
+            else
+              echo "- **Status:** Already up to date with upstream (\`${UPSTREAM_SHA_SHORT}\`, upstream \`v${UPSTREAM_VER}\`, fork \`v${OUR_VER}\`)"
+              if [ "$FORCE_RELEASE" = "true" ]; then
+                echo "- **Release:** Triggered \`Build and Publish MGU Store Release\` (\`force_release=true\`)"
+              else
+                echo "- **Release:** Not triggered (already up to date)"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
