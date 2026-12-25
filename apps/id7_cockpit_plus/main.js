@@ -14,6 +14,7 @@ const fontsMod = require('./kit/fonts');
 const { t: tr, getLanguage, setLanguage } = require('./kit/i18n');
 const { installStockBmwFonts, getFontStatus } = require('./bmw_font');
 const { SignalHub } = require('./signals');
+const { drawDiagnostics } = require('./kafas_diagnostics');
 const { GreenLight } = require('./green_light');
 const { EfficiencyTracker } = require('./efficiency');
 const { VehicleProfile } = require('./vehicle_profile');
@@ -401,6 +402,12 @@ mgu.run({
         let alertsVisible = false;
         let layoutPosVisible = false;
         let diagVisible = false;
+        let kafasVisible = false, lastKafasUpdate = 0;
+        const kafas = runtime.lights.diagnostics;
+        function refreshKafas(now) {
+            lastKafasUpdate = now;
+            drawDiagnostics(kafas, now, setTwoRow, tr);
+        }
         let lastProbeActive = false;
         let lastMainUpdate = 0;
         let lastDiagUpdate = 0;
@@ -846,6 +853,7 @@ mgu.run({
                 lastMainUpdate = now;
                 try { updateMainSummary(model); } catch (e) { log.warn('main summary: ' + (e.message || e)); }
             }
+            if (kafasVisible && (forceUi || now - lastKafasUpdate >= 500)) refreshKafas(now);
             if ((diagVisible || forceUi) && (forceUi || now - lastDiagUpdate >= 240)) {
                 lastDiagUpdate = now;
                 try { updateDiagRows(model); } catch (e) { log.warn('diag update: ' + (e.message || e)); }
@@ -979,6 +987,19 @@ mgu.run({
             ui.checked('WIDGET_CHARGING', Boolean(lastChargingActive));
         });
 
+        ['BTN_KAFAS', 'BTN_KAFAS_DIAG'].forEach(key => ui.onClick(key, () => {
+            refreshKafas(Date.now());
+            ui.open('KAFAS');
+        }));
+        ui.onClick('BTN_KAFAS_RECORD', () => {
+            kafas.toggle(Date.now());
+            refreshKafas(Date.now());
+        });
+        ui.onClick('BTN_KAFAS_EXPORT', async () => {
+            await kafas.save(Date.now());
+            refreshKafas(Date.now());
+        });
+
         ui.onClick('BTN_DIAG', () => {
             diagVisible = true;
             runtime.diagVisible = true;
@@ -1020,6 +1041,9 @@ mgu.run({
             } else if (name === 'LAYOUT_POS') {
                 layoutPosVisible = shown;
                 if (shown) syncLayoutPosStatus();
+            } else if (name === 'KAFAS') {
+                kafasVisible = shown;
+                if (shown) refreshKafas(Date.now());
             } else if (name === 'DIAG') {
                 diagVisible = shown;
                 runtime.diagVisible = shown;
