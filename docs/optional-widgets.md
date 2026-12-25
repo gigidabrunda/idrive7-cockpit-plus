@@ -1,6 +1,6 @@
 # Optional Cockpit+ widgets
 
-This branch targets the fork's `main` at `18b087a`. Both features default to off. No separate Cluster Functions app, map host, renderer or coding change is required. No release version was assigned. Local review builds retain 0.9.30 and should be kept separate from released packages.
+Cockpit+ 0.9.31 adds two optional widgets to the 0.9.30 fork. Both features default to off. No separate Cluster Functions app, map host, renderer or coding change is required.
 
 ## Configuration
 

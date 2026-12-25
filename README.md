@@ -9,7 +9,7 @@
 
 **Cockpit+** is an open-source, read-only UDS **BMW iDrive 7 (MGU / KOMBI4 + HUD)** FullView navigation and digital cockpit suite packaged for **MGU Store (Releases feed)**. Adding **`gigidabrunda/idrive7-cockpit-plus`** delivers `1632px` CarPlay / Android Auto cluster projection alongside calibrated KOMBI4 & HUD widgets.
 
-### Optional widgets under review
+### Optional widgets in v0.9.31
 
 **Cluster Info Bar** and **Green Light Alert** are off by default. Open either from the main menu. Pick up to four readings in display order or enable the light indicator independently on the cluster and HUD. Each widget has its own size, position and background opacity. The Turn Card keeps priority. Pure Stock releases the cluster panel.
 
@@ -49,7 +49,7 @@ These additions have only been tested in software. The light indicator can miss 
 | **`waze-on-cluster`** | Tool | `2.9.8` | FullView CarPlay / AA H.264 decoder (`1632x720`, `--safe 560x500+536+110`, standby keep-alive, centered `0x100` zoom crop) + HUD projection |
 | **`robertn_waze_cluster`** | App | `0.7.1` | *Maps on Cluster* iDrive UI (recognizes `1632x720` FullView patching) |
 | **`cockpit-fullview`** | Tool | `1.1.0` | Reversibly repairs conflicting `cluster-render.local.conf` overrides and disables overlapping native C++ pods |
-| **`id7_cockpit_plus`** | App | `0.9.30` | **Cockpit+**: alpha-feathered FullView, OEM-style `0x100` Center Small Map + BC cards, GPU speedometer + offset, `0x40` BC cycling, Efficiency & Vehicle Health BC widgets, adaptive vehicle/anti-blackbox, `zh-CN`/`zh-TW`/`en`, HUD nav, Position Studio, startup/call recovery fixes & `phoneCallYield` toggle |
+| **`id7_cockpit_plus`** | App | `0.9.31` | **Cockpit+**: alpha-feathered FullView, OEM-style `0x100` Center Small Map + BC cards, GPU speedometer + offset, `0x40` BC cycling, Efficiency & Vehicle Health BC widgets, adaptive vehicle/anti-blackbox, `zh-CN`/`zh-TW`/`en`, HUD nav, Position Studio, startup/call recovery fixes & `phoneCallYield` toggle |
 
 ### Install via MGU Store (Releases Feed)
 
