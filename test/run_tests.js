@@ -1007,7 +1007,22 @@ function inBox(x, y, box) {
             assert.strictEqual(hu.settings.get('infoX'), 0);
             await click('BTN_GREEN_LIGHT');
             assert(hu.stack.includes('GREEN_LIGHT'));
+            await click('BTN_KAFAS');
+            assert(hu.stack.includes('KAFAS'));
+            assert(cellsUpdated.KAFAS_CAM && cellsUpdated.KAFAS_T9);
             await click('SET_LIGHTENABLED');
+            await click('BTN_KAFAS_DIAG');
+            assert(hu.stack.includes('KAFAS'));
+            await click('BTN_KAFAS_RECORD');
+            assert(hu.ctx.background.lights.diagnostics.recording);
+            await click('BTN_KAFAS_RECORD');
+            await hu.ctx.background.lights.diagnostics.writing;
+            assert(fs.existsSync(path.join(dataDir, 'kafas-recording.json')));
+            await click('BTN_KAFAS_EXPORT');
+            await hu.ctx.background.lights.diagnostics.writing;
+            const report = JSON.parse(fs.readFileSync(path.join(dataDir, 'kafas-diagnostics.json'), 'utf8'));
+            assert.strictEqual(report.summary.sources.camera.count, 0);
+            assert.strictEqual(report.summary.sources.camera.status, 'Subscription error');
             await click('BTN_lightHud');
             await click('BTN_POS_DOWN');
             assert.strictEqual(hu.settings.get('lightHudY'), 10);
@@ -5117,6 +5132,7 @@ function inBox(x, y, box) {
     });
 
     await require('./optional_widgets_test')(test);
+    await require('./kafas_test')(test);
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

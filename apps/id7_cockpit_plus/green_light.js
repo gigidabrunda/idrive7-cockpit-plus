@@ -2,6 +2,7 @@
 'use strict';
 // Adapted from TheoneLT83/Cluster-apps robertn_waze_cluster/app/green_light.js.
 // Only consecutive reports from a single stopped approach can arm a transition.
+const { KafasDiagnostics } = require('./kafas_diagnostics');
 const FORESIGHT = 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl';
 const CAMERA = 'de.bmw.environmentalmodel.TrafficLightRecognitionFrontCameraLegacy';
 const GONG = 'de.bmw.infotainment.gp.gongplayer.IGPCommand';
@@ -31,6 +32,10 @@ class Detector {
         this.objects = new Map();
         this.clear();
     }
+    get learned() {
+        const codes = this.settings.get('_lightCodes');
+        return validProfile(codes) ? codes : null;
+    }
     clear() {
         this.departure = null;
         this.track = null;
@@ -58,7 +63,7 @@ class Detector {
         return true;
     }
     learn(r) {
-        if (this.settings.get('lightProfile') !== 'auto' || this.settings.get('_lightCodes')) return;
+        if (this.settings.get('lightProfile') !== 'auto' || this.learned) return;
         const go = r[r.length - 1], red = r[0];
         if (r.length < 2 || r.length > 3 || red.end - red.start < 4000 || go.end - go.start < CONFIRM) return;
         if (r.length === 3 && (r[1].end - r[1].start > 3500 || r[1].end - r[1].start < CONFIRM)) return;
@@ -69,48 +74,69 @@ class Detector {
         const other = Object.keys(this.votes).reduce((m, k) => k === key ? m : Math.max(m, this.votes[k]), 0);
         if (this.votes[key] >= other + 2) this.settings.set('_lightCodes', profile);
     }
-    native(v, t, speed) {
-        if (!this.tick(t, speed)) return;
-        const n = num(v && v.dispForesightEvent);
-        const colour = ({ 12: 'red', 13: 'yellow', 14: 'yellow', 15: 'green', 16: 'green' })[n];
+    decode(method, v) {
+        if (method === 'native') {
+            const code = num(v && v.dispForesightEvent);
+            const colour = ({ 12: 'red', 13: 'yellow', 14: 'yellow', 15: 'green', 16: 'green' })[code];
+            return { code: Number.isFinite(code) ? code : null, colour: colour || null };
+        }
+        const read = key => {
+            const n = num(v && v[key]);
+            return Number.isFinite(n) ? n : null;
+        };
+        const code = read('trafficLightColor'), mode = this.settings.get('lightProfile');
+        const learned = this.learned;
+        let colour = null;
+        if (mode === 'auto' && learned) {
+            colour = code === learned.green ? 'green' : code === learned.red ? 'red' : code !== null && code === learned.yellow ? 'yellow' : null;
+        } else if (mode === 'a') colour = code === 3 ? 'green' : code === 1 || code === 2 ? 'red' : null;
+        else if (mode === 'b') colour = code === 2 ? 'green' : code === 0 ? 'red' : null;
+        return { id: read('trafficLightID'), code, colour, x: read('trafficLightPositionX'), y: read('trafficLightPositionY'),
+            arrow: read('trafficLightArrow'), quality: read('qualityRecognitionTrafficLight') };
+    }
+    native(v, t, speed, frame) {
+        if (!this.tick(t, speed)) return Number.isFinite(speed) ? 'Moving' : 'Speed unavailable';
+        const { code, colour } = frame || this.decode('native', v);
         if (!colour) {
-            if (n === 17 || n === 18 || (this.track && this.track.id === 'native')) this.clear();
-            return;
+            if (code === 17 || code === 18 || (this.track && this.track.id === 'native')) this.clear();
+            return 'Not a through signal';
         }
         this.nativeAt = t;
-        this.observe('native', colour, t);
+        return this.observe('native', colour, t);
     }
-    camera(v, t, speed) {
-        if (!this.tick(t, speed) || !this.moved || recent(t, this.nativeAt)) return;
-        const id = num(v && v.trafficLightID), code = num(v && v.trafficLightColor);
-        const x = num(v && v.trafficLightPositionX), y = num(v && v.trafficLightPositionY);
-        const arrow = num(v && v.trafficLightArrow);
-        if (!Number.isInteger(id) || id < 0 || id >= 255 || !(x > 0.5 && x <= 80 && Math.abs(y) <= 2.5) ||
-            (arrow !== 0 && arrow !== 255) || !Number.isInteger(code) || code < 0 || code >= 15 ||
-            (v.qualityRecognitionTrafficLight !== undefined && !(num(v.qualityRecognitionTrafficLight) > 0))) {
-            return this.clear();
-        }
+    camera(v, t, speed, frame) {
+        if (!this.tick(t, speed)) return Number.isFinite(speed) ? 'Moving' : 'Speed unavailable';
+        if (!this.moved) return 'Waiting for first drive';
+        if (recent(t, this.nativeAt)) return 'BMW signal has priority';
+        const { id, code, x, y, arrow, quality, colour } = frame || this.decode('camera', v);
+        let reason = null;
+        if (!Number.isInteger(id) || id < 0 || id >= 255) reason = 'Invalid ID';
+        else if (!(x > 0.5 && x <= 80 && y !== null && Math.abs(y) <= 2.5)) reason = 'Missing or off-axis position';
+        else if (arrow !== 0 && arrow !== 255) reason = 'Arrow or unknown direction';
+        else if (!Number.isInteger(code) || code < 0 || code >= 15) reason = 'Invalid color code';
+        else if (v.qualityRecognitionTrafficLight !== undefined && !(quality > 0)) reason = 'Insufficient quality';
+        if (reason) { this.clear(); return reason; }
         this.objects.forEach((at, key) => { if (!recent(t, at)) this.objects.delete(key); });
         this.objects.set(id, t);
-        if (this.objects.size !== 1) return this.clear();
+        if (this.objects.size !== 1) { this.clear(); return 'Multiple objects'; }
         const prev = this.track;
-        if (prev && (prev.id !== id || Math.abs(x - prev.x) > 3 || Math.abs(y - prev.y) > 1)) this.clear();
-        const mode = this.settings.get('lightProfile'), learned = this.settings.get('_lightCodes');
-        const green = mode === 'a' ? 3 : mode === 'b' ? 2 : validProfile(learned) ? learned.green : null;
-        let colour = null;
+        if (prev && (prev.id !== id || Math.abs(x - prev.x) > 3 || Math.abs(y - prev.y) > 1)) {
+            this.clear();
+            reason = 'Object changed';
+        }
+        const mode = this.settings.get('lightProfile');
         if (mode === 'auto') {
             const last = this.runs[this.runs.length - 1];
             if (last && last.code === code) last.end = t;
             else this.runs.push({ code, start: t, end: t });
             if (this.runs.length > 3) this.runs.shift();
-            if (green !== null) colour = code === green ? 'green' : code === learned.red ? 'red' : code === learned.yellow ? 'yellow' : null;
-        } else if (mode === 'a' || mode === 'b') {
-            if (mode === 'a' && code === 0) return this.clear();
-            const red = mode === 'a' ? (code === 1 || code === 2) : code === 0;
-            colour = code === green ? 'green' : red ? 'red' : null;
         }
-        if (!colour && green !== null) return this.clear();
-        this.observe(id, colour, t, x, y);
+        if (!colour && (mode !== 'auto' || this.learned)) {
+            this.clear();
+            return 'Unmapped color';
+        }
+        const result = this.observe(id, colour, t, x, y);
+        return reason || result;
     }
     observe(id, colour, t, x, y) {
         if (this.track && this.track.id !== id) this.clear();
@@ -123,15 +149,17 @@ class Detector {
         prev.at = t;
         if (colour === 'yellow' && t - prev.start > 3500) this.armed = false;
         if (!colour || t - prev.start < CONFIRM) return;
+        prev.confirmed = true;
         if (colour === 'red') this.armed = true;
         if (colour !== 'green') this.shown = colour;
         else if (this.armed) {
             this.armed = false;
-            if (t - this.lastGo < QUIET) return;
+            if (t - this.lastGo < QUIET) return 'Repeat suppressed';
             this.shown = 'green';
+            prev.alerted = true;
             this.lastGo = t;
             this.notify();
-        }
+        } else if (!prev.alerted) return 'No confirmed red';
     }
 }
 
@@ -142,6 +170,7 @@ class GreenLight {
     constructor(ctx, hub) {
         this.ctx = ctx;
         this.hub = hub;
+        this.diagnostics = new KafasDiagnostics(ctx, hub);
         this.handle = 80;
         this.lastGo = -Infinity;
     }
@@ -155,15 +184,23 @@ class GreenLight {
             const p = await signals.proxy(iface, '1');
             if (this.detector !== detector) return shutdown(p);
             this.proxies.push(p);
+            this.diagnostics.status(method, 'Waiting for data');
             await signals.on(p, field, v => {
                 if (this.detector !== detector) return;
                 const now = Date.now();
-                detector[method](v, now, this.speed(now));
+                const frame = detector.decode(method, v);
+                const reason = detector[method](v, now, this.speed(now));
+                this.diagnostics.receive(method, now, frame, reason || null);
             }, this.ctx.log);
             if (signals.onAvailable && this.detector === detector) await signals.onAvailable(p, on => {
+                if (this.detector !== detector) return;
+                this.diagnostics.status(method, on ? 'Connected' : 'Unavailable');
                 if (!on) detector.clear();
             });
-        } catch (e) { this.ctx.log.warn(field + ': ' + e); }
+        } catch (e) {
+            if (this.detector === detector) this.diagnostics.status(method, 'Subscription error');
+            this.ctx.log.warn(field + ': ' + e);
+        }
     }
     update(t) {
         const s = this.ctx.settings;
@@ -175,9 +212,11 @@ class GreenLight {
             this.proxies = [];
             this.detector = new Detector(s, () => { if (s.get('lightGong')) this.gong(false); });
             this.detector.lastGo = this.lastGo;
+            this.diagnostics.start(this.detector);
             this.subscribe(this.detector, FORESIGHT, 'displayForesight', 'native');
             this.subscribe(this.detector, CAMERA, 'RecognitionTrafficLightCamera', 'camera');
         }
+        this.diagnostics.expire(t);
         this.detector.tick(t, this.speed(t));
         return this.detector.shown;
     }
@@ -217,6 +256,7 @@ class GreenLight {
     }
     stop() {
         if (!this.detector) return;
+        this.diagnostics.stop(Date.now());
         this.lastGo = this.detector.lastGo;
         this.detector = null;
         this.proxies.forEach(shutdown);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.32
+
+- Added KAFAS Live Diagnostics to the Green Light Alert and Diagnostics menus, with separate camera and BMW Foresight counters, report age, raw object data and last rejection reasons.
+- Exposed Auto learning votes, leading and saved codes, detector state and the last ten raw transitions.
+- Added a bounded ten-minute signal recorder and local JSON export. No new subscriptions or dependency versions.
+
 ## 0.9.31
 
 - Added an opt-in Cluster Info Bar with four ordered telemetry slots and vehicle-aware Auto Mode.
