@@ -27,6 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const { ClusterRender, DEFAULT_PATH } = require('./cluster_render_client');
 const { Canvas } = require('./kit/canvas');
+const { renderWidgets } = require('./optional_widgets');
 const fontsMod = require('./kit/fonts');
 const { t: tr, getLanguage } = require('./kit/i18n');
 const { installStockBmwFonts, getFontSource } = require('./bmw_font');
@@ -2451,6 +2452,13 @@ class OverlayRenderer {
         } else {
             this._setVisible('map_eta_pill', false);
         }
+
+        renderWidgets(this, model, s, now, {
+            panel: panelAllowed && !model.locked && !activeAlert,
+            hud: showHud && !routeOn && !model.locked && !activeAlert && !wocHudOn && !miniMapOn && !fallbackNavOn,
+            base: layoutState.widgets.guidance_turn_card || TURN_CARD_BASE,
+            scale: scaleFactorOf, draw: drawTextClean,
+        });
     }
 
     _ensureOrLocal(name, opts) {

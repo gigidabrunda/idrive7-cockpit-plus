@@ -130,6 +130,8 @@
         <strong>Live App Settings (iDrive UI Schema)</strong>
         <span>instant IPC push</span>
       </div>
+      <button onclick="previewWidget('BTN_INFO_PREVIEW')">Preview Info Bar</button>
+      <button onclick="previewWidget('BTN_LIGHT_PREVIEW')">Preview light</button>
       <div class="settings-grid" id="settingsBox"></div>
     </div>
 
@@ -298,6 +300,10 @@ function pushManual() {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ mode: 'manual', values: manualState }),
   });
+}
+
+function previewWidget(key) {
+  fetch('/setting', { method: 'POST', body: JSON.stringify({ key, value: true }) });
 }
 
 function renderSettingsUi(msg) {

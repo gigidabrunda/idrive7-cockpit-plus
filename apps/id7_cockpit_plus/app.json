@@ -20,7 +20,8 @@
     "- cluster_render_client.js: MPL-2.0, Copyright (C) 2026 Robert Nisipeanu",
     "- jpeg_decoder.js (jpeg-js 0.4.4): Apache-2.0 / BSD-3-Clause",
     "- kit/fonts/{bold,gear,label,light,num}.json: Ubuntu Font Licence 1.0 (LICENSE-UbuntuFont.txt)",
-    "- latin_auto.pack, kit/fonts/cjk.json & cjk_gothic.pack: Noto Sans & Noto Sans CJK (SC/JP/TC/KR), SIL Open Font License 1.1 (LICENSE-NotoSansCJK.txt)"
+    "- latin_auto.pack, kit/fonts/cjk.json & cjk_gothic.pack: Noto Sans & Noto Sans CJK (SC/JP/TC/KR), SIL Open Font License 1.1 (LICENSE-NotoSansCJK.txt)",
+    "- green_light.js and Info Bar design adapted from TheoneLT83/Cluster-apps (Robert Nisipeanu, robertn_waze_cluster, GPL-3.0-or-later, used under GPLv3). Gong protocol reference: alexp50/bmw-apps (MIT)."
   ],
   "repoTitle": "GitHub Repository",
   "repoLink": "github.com/Hyperionism/idrive7-cockpit-plus",
@@ -260,6 +261,22 @@
       "_broadcasts": [
         "sendTasuResponse"
       ]
+    },
+    "de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl": {
+      "_optional": "Green Light Alert",
+      "displayForesight": "s"
+    },
+    "de.bmw.environmentalmodel.TrafficLightRecognitionFrontCameraLegacy": {
+      "_optional": "Green Light Alert",
+      "_broadcasts": [
+        "RecognitionTrafficLightCamera"
+      ]
+    },
+    "de.bmw.infotainment.gp.gongplayer.IGPCommand": {
+      "_optional": "Green Light Alert",
+      "_methods": [
+        "requestGong"
+      ]
     }
   },
   "screens": [
@@ -294,6 +311,16 @@
           "button",
           "BTN_DIAG",
           "Live Telemetry & Diagnostics"
+        ],
+        [
+          "button",
+          "BTN_INFO_BAR",
+          "Cluster Info Bar"
+        ],
+        [
+          "button",
+          "BTN_GREEN_LIGHT",
+          "Green Light Alert"
         ]
       ]
     },
@@ -503,6 +530,11 @@
           "button",
           "BTN_POS_RESET_ALL",
           "Reset All Widget Positions"
+        ],
+        [
+          "button",
+          "BTN_SIZE",
+          "Cycle selected Info Bar / light size"
         ]
       ]
     },
@@ -594,6 +626,103 @@
           "tworow",
           "DIAG_UDS",
           "Read-Only UDS & Aux Telemetry"
+        ]
+      ]
+    },
+    {
+      "name": "INFO_BAR",
+      "kind": "menu",
+      "title": "Cluster Info Bar",
+      "repoLink": false,
+      "settings": [
+        "infoEnabled",
+        "infoAuto",
+        "infoSlot1",
+        "infoSlot2",
+        "infoSlot3",
+        "infoSlot4",
+        "infoScale",
+        "infoOpacity",
+        "infoX",
+        "infoY",
+        [
+          "button",
+          "BTN_info",
+          "Position Studio - Info Bar"
+        ],
+        [
+          "button",
+          "BTN_INFO_PREVIEW",
+          "Live preview"
+        ],
+        [
+          "button",
+          "BTN_INFO_POS",
+          "Reset position"
+        ],
+        [
+          "button",
+          "BTN_INFO_RESET",
+          "Reset Info Bar defaults"
+        ]
+      ]
+    },
+    {
+      "name": "GREEN_LIGHT",
+      "kind": "menu",
+      "title": "Green Light Alert",
+      "repoLink": false,
+      "settings": [
+        "lightEnabled",
+        "lightClusterShow",
+        "lightHudShow",
+        "lightGong",
+        "lightRed",
+        "lightYellow",
+        "lightProfile",
+        [
+          "button",
+          "BTN_LEARN",
+          "Reset learned camera profile"
+        ],
+        "lightDuration",
+        "lightClusterScale",
+        "lightClusterOpacity",
+        "lightClusterX",
+        "lightClusterY",
+        [
+          "button",
+          "BTN_lightCluster",
+          "Position Studio - Cluster light"
+        ],
+        "lightHudScale",
+        "lightHudOpacity",
+        "lightHudX",
+        "lightHudY",
+        [
+          "button",
+          "BTN_lightHud",
+          "Position Studio - HUD light"
+        ],
+        [
+          "button",
+          "BTN_LIGHT_PREVIEW",
+          "Visual preview"
+        ],
+        [
+          "button",
+          "BTN_TEST_GONG",
+          "Test Gong"
+        ],
+        [
+          "button",
+          "BTN_LIGHT_POS",
+          "Reset positions"
+        ],
+        [
+          "button",
+          "BTN_LIGHT_RESET",
+          "Reset light defaults"
         ]
       ]
     }
@@ -1905,6 +2034,18 @@
         [
           "hud_all",
           "HUD telemetry & nav"
+        ],
+        [
+          "info",
+          "Info Bar"
+        ],
+        [
+          "lightCluster",
+          "Cluster light"
+        ],
+        [
+          "lightHud",
+          "HUD light"
         ]
       ]
     },
@@ -1954,6 +2095,573 @@
           "off",
           "Off"
         ]
+      ]
+    },
+    {
+      "key": "infoEnabled",
+      "label": "Enable Info Bar",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "infoAuto",
+      "label": "Auto Mode",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "infoSlot1",
+      "label": "Value 1",
+      "type": "choice",
+      "default": "oilTempC",
+      "options": [
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "oilTempC",
+          "Engine oil"
+        ],
+        [
+          "coolantTempC",
+          "Coolant"
+        ],
+        [
+          "gearboxOilC",
+          "Transmission oil"
+        ],
+        [
+          "boostBar",
+          "Boost"
+        ],
+        [
+          "rpm",
+          "Engine RPM"
+        ],
+        [
+          "engineKw",
+          "Engine power (calculated)"
+        ],
+        [
+          "torqueNm",
+          "Engine torque"
+        ],
+        [
+          "iatC",
+          "Intake air"
+        ],
+        [
+          "v12",
+          "Battery voltage"
+        ],
+        [
+          "soc12",
+          "12V charge"
+        ],
+        [
+          "frangeKm",
+          "Fuel range"
+        ],
+        [
+          "tpms",
+          "Tire pressures"
+        ],
+        [
+          "soc",
+          "HV charge"
+        ],
+        [
+          "hvKw",
+          "HV power"
+        ]
+      ]
+    },
+    {
+      "key": "infoSlot2",
+      "label": "Value 2",
+      "type": "choice",
+      "default": "coolantTempC",
+      "options": [
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "oilTempC",
+          "Engine oil"
+        ],
+        [
+          "coolantTempC",
+          "Coolant"
+        ],
+        [
+          "gearboxOilC",
+          "Transmission oil"
+        ],
+        [
+          "boostBar",
+          "Boost"
+        ],
+        [
+          "rpm",
+          "Engine RPM"
+        ],
+        [
+          "engineKw",
+          "Engine power (calculated)"
+        ],
+        [
+          "torqueNm",
+          "Engine torque"
+        ],
+        [
+          "iatC",
+          "Intake air"
+        ],
+        [
+          "v12",
+          "Battery voltage"
+        ],
+        [
+          "soc12",
+          "12V charge"
+        ],
+        [
+          "frangeKm",
+          "Fuel range"
+        ],
+        [
+          "tpms",
+          "Tire pressures"
+        ],
+        [
+          "soc",
+          "HV charge"
+        ],
+        [
+          "hvKw",
+          "HV power"
+        ]
+      ]
+    },
+    {
+      "key": "infoSlot3",
+      "label": "Value 3",
+      "type": "choice",
+      "default": "gearboxOilC",
+      "options": [
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "oilTempC",
+          "Engine oil"
+        ],
+        [
+          "coolantTempC",
+          "Coolant"
+        ],
+        [
+          "gearboxOilC",
+          "Transmission oil"
+        ],
+        [
+          "boostBar",
+          "Boost"
+        ],
+        [
+          "rpm",
+          "Engine RPM"
+        ],
+        [
+          "engineKw",
+          "Engine power (calculated)"
+        ],
+        [
+          "torqueNm",
+          "Engine torque"
+        ],
+        [
+          "iatC",
+          "Intake air"
+        ],
+        [
+          "v12",
+          "Battery voltage"
+        ],
+        [
+          "soc12",
+          "12V charge"
+        ],
+        [
+          "frangeKm",
+          "Fuel range"
+        ],
+        [
+          "tpms",
+          "Tire pressures"
+        ],
+        [
+          "soc",
+          "HV charge"
+        ],
+        [
+          "hvKw",
+          "HV power"
+        ]
+      ]
+    },
+    {
+      "key": "infoSlot4",
+      "label": "Value 4",
+      "type": "choice",
+      "default": "boostBar",
+      "options": [
+        [
+          "off",
+          "Off"
+        ],
+        [
+          "oilTempC",
+          "Engine oil"
+        ],
+        [
+          "coolantTempC",
+          "Coolant"
+        ],
+        [
+          "gearboxOilC",
+          "Transmission oil"
+        ],
+        [
+          "boostBar",
+          "Boost"
+        ],
+        [
+          "rpm",
+          "Engine RPM"
+        ],
+        [
+          "engineKw",
+          "Engine power (calculated)"
+        ],
+        [
+          "torqueNm",
+          "Engine torque"
+        ],
+        [
+          "iatC",
+          "Intake air"
+        ],
+        [
+          "v12",
+          "Battery voltage"
+        ],
+        [
+          "soc12",
+          "12V charge"
+        ],
+        [
+          "frangeKm",
+          "Fuel range"
+        ],
+        [
+          "tpms",
+          "Tire pressures"
+        ],
+        [
+          "soc",
+          "HV charge"
+        ],
+        [
+          "hvKw",
+          "HV power"
+        ]
+      ]
+    },
+    {
+      "key": "infoScale",
+      "label": "Info Bar size",
+      "type": "choice",
+      "default": "standard",
+      "options": [
+        [
+          "compact",
+          "Compact (85%)"
+        ],
+        [
+          "standard",
+          "Standard (100%)"
+        ],
+        [
+          "large",
+          "Large (115%)"
+        ],
+        [
+          "xlarge",
+          "Extra Large (130%)"
+        ]
+      ]
+    },
+    {
+      "key": "infoOpacity",
+      "label": "Info Bar background",
+      "type": "number",
+      "default": 70,
+      "unit": "%",
+      "steps": [
+        0,
+        20,
+        40,
+        55,
+        70,
+        85,
+        100
+      ]
+    },
+    {
+      "key": "infoX",
+      "label": "Info Bar X",
+      "type": "number",
+      "default": 0,
+      "unit": "px",
+      "steps": [
+        -240,
+        -120,
+        -60,
+        0,
+        60,
+        120,
+        240
+      ]
+    },
+    {
+      "key": "infoY",
+      "label": "Info Bar Y",
+      "type": "number",
+      "default": 0,
+      "unit": "px",
+      "steps": [
+        -6,
+        0,
+        60,
+        120,
+        240,
+        360
+      ]
+    },
+    {
+      "key": "lightEnabled",
+      "label": "Enable Green Light Alert",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "lightClusterShow",
+      "label": "Show on Cluster",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "lightHudShow",
+      "label": "Show on HUD",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "lightGong",
+      "label": "BMW Gong",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "lightRed",
+      "label": "Show red light",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "lightYellow",
+      "label": "Show yellow light",
+      "type": "bool",
+      "default": false
+    },
+    {
+      "key": "lightProfile",
+      "label": "Camera color profile",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Auto"
+        ],
+        [
+          "a",
+          "A (green 3)"
+        ],
+        [
+          "b",
+          "B (green 2)"
+        ]
+      ]
+    },
+    {
+      "key": "lightDuration",
+      "label": "Alert duration",
+      "type": "number",
+      "default": 4,
+      "unit": "s",
+      "steps": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        8
+      ]
+    },
+    {
+      "key": "lightClusterScale",
+      "label": "Cluster light size",
+      "type": "choice",
+      "default": "standard",
+      "options": [
+        [
+          "compact",
+          "Compact (85%)"
+        ],
+        [
+          "standard",
+          "Standard (100%)"
+        ],
+        [
+          "large",
+          "Large (115%)"
+        ],
+        [
+          "xlarge",
+          "Extra Large (130%)"
+        ]
+      ]
+    },
+    {
+      "key": "lightClusterOpacity",
+      "label": "Cluster light background",
+      "type": "number",
+      "default": 70,
+      "unit": "%",
+      "steps": [
+        0,
+        20,
+        40,
+        55,
+        70,
+        85,
+        100
+      ]
+    },
+    {
+      "key": "lightClusterX",
+      "label": "Cluster light X",
+      "type": "number",
+      "default": 0,
+      "unit": "px",
+      "steps": [
+        -240,
+        -120,
+        -60,
+        0,
+        60,
+        120,
+        240
+      ]
+    },
+    {
+      "key": "lightClusterY",
+      "label": "Cluster light Y",
+      "type": "number",
+      "default": 0,
+      "unit": "px",
+      "steps": [
+        -90,
+        -18,
+        0,
+        60,
+        120,
+        240,
+        360
+      ]
+    },
+    {
+      "key": "lightHudScale",
+      "label": "HUD light size",
+      "type": "choice",
+      "default": "standard",
+      "options": [
+        [
+          "compact",
+          "Compact (85%)"
+        ],
+        [
+          "standard",
+          "Standard (100%)"
+        ],
+        [
+          "large",
+          "Large (115%)"
+        ],
+        [
+          "xlarge",
+          "Extra Large (130%)"
+        ]
+      ]
+    },
+    {
+      "key": "lightHudOpacity",
+      "label": "HUD light background",
+      "type": "number",
+      "default": 70,
+      "unit": "%",
+      "steps": [
+        0,
+        20,
+        40,
+        55,
+        70,
+        85,
+        100
+      ]
+    },
+    {
+      "key": "lightHudX",
+      "label": "HUD light X",
+      "type": "number",
+      "default": 0,
+      "unit": "px",
+      "steps": [
+        -50,
+        -20,
+        0,
+        20,
+        50
+      ]
+    },
+    {
+      "key": "lightHudY",
+      "label": "HUD light Y",
+      "type": "number",
+      "default": 0,
+      "unit": "px",
+      "steps": [
+        -28,
+        -18,
+        0,
+        18,
+        28
       ]
     }
   ],

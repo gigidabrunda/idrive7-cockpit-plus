@@ -9,6 +9,12 @@
 
 **Cockpit+** is an open-source, read-only UDS **BMW iDrive 7 (MGU / KOMBI4 + HUD)** FullView navigation and digital cockpit suite packaged for **MGU Store (Releases feed)**. Adding **`gigidabrunda/idrive7-cockpit-plus`** delivers `1632px` CarPlay / Android Auto cluster projection alongside calibrated KOMBI4 & HUD widgets.
 
+### Optional widgets under review
+
+**Cluster Info Bar** and **Green Light Alert** are off by default. Open either from the main menu. Pick up to four readings in display order or enable the light indicator independently on the cluster and HUD. Each widget has its own size, position and background opacity. The Turn Card keeps priority. Pure Stock releases the cluster panel.
+
+These additions have only been tested in software. The light indicator can miss or misidentify a signal. Always check the actual traffic light and road. See the [configuration, verification results and G23 checklist](docs/optional-widgets.md).
+
 ### Fork Changes (`gigidabrunda/idrive7-cockpit-plus` v0.9.30)
 
 - **FullView Startup Host-Anchor Fix (upstream #34)**: Keeps a 2×2 fully transparent (`alpha = 0`) anchor layer on `panel` (`0x203`) whenever `fullview_dials` is active, so FullView initializes automatically on startup even when all optional widgets and alerts are disabled.

@@ -80,6 +80,10 @@ function publishSettings() {
 hu.settings.onChange(publishSettings);
 
 function applyBenchSetting(key, val) {
+    if (key === 'BTN_LIGHT_PREVIEW' || key === 'BTN_INFO_PREVIEW') {
+        hu.ui.comp(key).emit('action', {});
+        return;
+    }
     const meta = hu.settings.item(key);
     if (!meta) return benchLogger.warn('unknown setting key: ' + key);
     const widget = hu.ui.comp('SET_' + key.toUpperCase());

@@ -988,6 +988,33 @@ function inBox(x, y, box) {
             hu.feed('de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', { temperatureEngineDrive: 74 + 48, temperatureEngineOilDrive: 52 + 48 });
             await wait(620);
             assert(cellsUpdated.DIAG_BATTERY.Text2ndRow.indexOf('74.0%') >= 0, 'DIAG_BATTERY must show live 74.0% SoC');
+            // New screens and persistent schema must not reset legacy selections.
+            const click = async name => { hu.ui.comp(name).emit('action', {}); await wait(20); };
+            await click('BTN_INFO_BAR');
+            assert(hu.stack.includes('INFO_BAR'));
+            await click('SET_INFOENABLED');
+            await click('BTN_info');
+            assert.strictEqual(hu.settings.get('posTarget'), 'info');
+            await click('BTN_POS_RIGHT');
+            await click('BTN_SIZE');
+            const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8'));
+            assert.strictEqual(saved.infoEnabled, true);
+            assert.strictEqual(saved.infoX, 10);
+            assert.strictEqual(saved.infoScale, 'large');
+            assert.strictEqual(saved.hudLine3, 'soc');
+            await click('BTN_INFO_RESET');
+            assert.strictEqual(hu.settings.get('infoEnabled'), false);
+            assert.strictEqual(hu.settings.get('infoX'), 0);
+            await click('BTN_GREEN_LIGHT');
+            assert(hu.stack.includes('GREEN_LIGHT'));
+            await click('SET_LIGHTENABLED');
+            await click('BTN_lightHud');
+            await click('BTN_POS_DOWN');
+            assert.strictEqual(hu.settings.get('lightHudY'), 10);
+            assert.strictEqual(hu.settings.get('lightClusterY'), 0);
+            await click('BTN_LIGHT_RESET');
+            assert.strictEqual(hu.settings.get('lightEnabled'), false);
+            assert.strictEqual(hu.settings.get('hudLine3'), 'soc');
             assert.strictEqual(errors.length, 0, 'runtime interactions must produce zero errors: ' + errors.join('; '));
         } finally {
             if (hu.ctx && typeof hu.ctx.stop === 'function') hu.ctx.stop();
@@ -5087,6 +5114,7 @@ function inBox(x, y, box) {
         fs.rmSync(tmpAnch, { recursive: true, force: true });
     });
 
+    await require('./optional_widgets_test')(test);
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {
