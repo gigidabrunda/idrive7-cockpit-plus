@@ -37,6 +37,7 @@ The default four-cell bar starts at the Turn Card reference (760, 18 on the stan
 | --- | --- |
 | `apps/id7_cockpit_plus/app.json`, `main.js` | Optional manifest entries, settings, screens, Studio, lifecycle and previews |
 | `signals.js`, `info_bar.js` in the same directory | Timestamp existing readings, share demand and format cells |
+| `media_tracker.js` | Keep a fresh accepted cover when the first player metadata repeats the same HMI title and artist. CI exposed a timing-dependent failure in the existing cover test. |
 | `green_light.js` | Detector, learning, proxy lifecycle and Gong |
 | `overlay_renderer.js`, `optional_widgets.js` | Single render hook after existing layers, placement, drawing, cached uploads and cleanup |
 | `vendor/cauliflowermossgrape-idrive7-apps/kit/runtime/locales/zh-CN.json` and `zh-TW.json` | Simplified and Traditional Chinese strings |

@@ -1298,7 +1298,12 @@ class MediaTracker {
             }
             this._hmiProgAdvCount = 0;
             this.trackSinceMs = now;
-            this._markTrackChanged();
+            // The first player report can repeat an HMI change that already accepted the cover.
+            const sameHmiCover = !prev && this.cover && !this._coverPending && this.hmiMeta &&
+                this.hmiMeta.title === parsed.title && this.hmiMeta.artist === parsed.artist &&
+                now >= this._hmiMetaAt && now - this._hmiMetaAt <= 1200 &&
+                Date.now() - this._coverUpdatedAt <= 1200;
+            if (!sameHmiCover) this._markTrackChanged();
         } else if (!this.trackSinceMs) {
             this.trackSinceMs = now;
         }

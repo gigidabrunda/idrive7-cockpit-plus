@@ -4364,6 +4364,8 @@ function inBox(x, y, box) {
         // 2. Cover arrives BEFORE playerMetadata and CarPlayMedia arrives after; poll { totalSize: 0 } never clears cover or _chunkState
         const mt2 = new MediaTracker();
         assert.strictEqual(mt2.feedHmiCoverArt({ coverArtId: 2, totalSize: iconPng.length, offset: 0, coverArt: iconPng }, true, false), true);
+        // Force cover and metadata onto different milliseconds, even on fast hosts.
+        mt2._coverUpdatedAt -= 10;
         mt2.feedHmiMetadata({ firstLineText: 'Song 2', firstLineType: 3, secondLineText: 'Artist 2', secondLineType: 1, trackId: 2 }, Date.now());
         mt2.feedMediaPlayerMetadata([{ key: 'TITLE', value: 'Song 2' }, { key: 'ARTIST', value: 'Artist 2' }], Date.now());
         assert.strictEqual(mt2._coverPending, false, 'Cover received just before metadata must keep _coverPending=false');
