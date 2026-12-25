@@ -102,6 +102,40 @@ module.exports = async function run(test) {
         assert.strictEqual(summary.transitions[0].fromColour, 'red');
         assert.strictEqual(summary.transitions[0].toColour, 'green');
     });
+    await test('KAFAS QR freezes only selected fields and distinguishes candidate codes', async () => {
+        const { summarize } = require('../apps/id7_cockpit_plus/kafas_report');
+        const { diag, service } = await fixture();
+        const summary = diag.snapshot(100);
+        summary.votes = [{ codes: { red: 0, green: 2 }, count: 1 }];
+        summary.lead = 1;
+        const frames = [0, 0, 2].map(code => ({ source: 'camera', code, image: 'private', id: 7 }));
+        const r = summarize('recording', { summary, frames, dropped: 0 });
+        summary.sources.camera.count++;
+        assert(r.text.includes('Candidate R/Y/G 0/--/2'));
+        assert(!r.text.includes('private'));
+        assert(r.camera.endsWith(' / 0'));
+        assert.strictEqual(r.observed, '0 x2   2 x1');
+        service.stop();
+    });
+
+    await test('KAFAS report handles missing, broken and oversized recordings', async () => {
+        const { readReport } = require('../apps/id7_cockpit_plus/kafas_report');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kafas-report-'));
+        const file = path.join(dir, 'kafas-recording.json');
+        try {
+            await assert.rejects(readReport(dir, 'recording'), { code: 'ENOENT' });
+            fs.writeFileSync(file, '{');
+            await assert.rejects(readReport(dir, 'recording'), SyntaxError);
+            fs.writeFileSync(file, JSON.stringify({ schema: 1, frames: Array(6001).fill({}) }));
+            await assert.rejects(readReport(dir, 'recording'), /Invalid recording/);
+            fs.truncateSync(file, 4194305);
+            await assert.rejects(readReport(dir, 'recording'), /Invalid report size/);
+        } finally {
+            if (fs.existsSync(file)) fs.unlinkSync(file);
+            fs.rmdirSync(dir);
+        }
+    });
+
     await test('KAFAS bounded recording, concurrent exports, timeout, shutdown and local write failure', async () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kafas-'));
         try {

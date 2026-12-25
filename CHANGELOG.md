@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.33
+
+- Added frozen KAFAS reports for a live snapshot, the last recording and the last diagnostic export. Each report includes an offline QR code with a plain-text summary.
+
 ## 0.9.32
 
 - Added KAFAS Live Diagnostics to the Green Light Alert and Diagnostics menus, with separate camera and BMW Foresight counters, report age, raw object data and last rejection reasons.

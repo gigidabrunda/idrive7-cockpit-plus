@@ -404,6 +404,7 @@ mgu.run({
         let diagVisible = false;
         let kafasVisible = false, lastKafasUpdate = 0;
         const kafas = runtime.lights.diagnostics;
+        require('./kafas_report').installReport(ctx, kafas, tr);
         function refreshKafas(now) {
             lastKafasUpdate = now;
             drawDiagnostics(kafas, now, setTwoRow, tr);
