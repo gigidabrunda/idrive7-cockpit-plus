@@ -1924,6 +1924,7 @@ class SignalHub {
         this.callState = 0;
         this.callStateChangedAt = 0;
         this.callEndedAt = 0;
+        this.sampleTimes = {};
         this.live = { tpms: {}, brakeRestVal: null, rawBraking: null };
         this._bdsGbxFirst = null;
         this._bdsGbxMoved = false;
@@ -1994,7 +1995,7 @@ class SignalHub {
             statusEngineSpeed2: (v) => {
                 const val = sc('rpm', v && v.actualValueRPMEngineCrankshaft);
                 if (val !== null) {
-                    this.live.rpm = val;
+                    this._sample('rpm', val);
                     markReal();
                     const g = this.guess.feed(val, this.live.speedKmh);
                     if (g !== null) this.live.guessedGear = g;
@@ -2004,8 +2005,8 @@ class SignalHub {
             statusEngineTemperature: (v) => {
                 const cool = sc('temp', v && v.temperatureEngineDrive);
                 const oil = sc('temp', v && v.temperatureEngineOilDrive);
-                if (cool !== null) { this.live.coolantTempC = cool; markReal(); }
-                if (oil !== null) { this.live.oilTempC = oil; markReal(); }
+                if (cool !== null) { this._sample('coolantTempC', cool); markReal(); }
+                if (oil !== null) { this._sample('oilTempC', oil); markReal(); }
             },
             statusBattery2: (v) => {
                 if (v && typeof v === 'object' && typeof v.conditionBatteryChargingCondition === 'number') {
@@ -2013,7 +2014,7 @@ class SignalHub {
                 }
                 const s12 = decodeStatusBattery2(v);
                 if (s12 !== null) {
-                    this.live.soc12 = s12;
+                    this._sample('soc12', s12);
                     markReal();
                 }
             },
@@ -2024,7 +2025,7 @@ class SignalHub {
                 const val = sc('speed', v && v.speedVehicleCentreOfGravity);
                 if (val !== null) {
                     const prevSpd = this.live.speedKmh;
-                    this.live.speedKmh = val;
+                    this._sample('speedKmh', val);
                     markReal();
                     const g = this.guess.feed(this.live.rpm, val);
                     if (g !== null) this.live.guessedGear = g;
@@ -2032,7 +2033,7 @@ class SignalHub {
                     if (typeof this.onSpeedChange === 'function' && prevSpd !== val) {
                         try { this.onSpeedChange(val, Date.now()); } catch (e) { /* ignore speed listener errors */ }
                     }
-                }
+                } else delete this.sampleTimes.speedKmh;
             },
             highVoltageStorageInfoToExternal: (v) => {
                 if (v && typeof v === 'object') {
@@ -2045,7 +2046,7 @@ class SignalHub {
                     const maxE = v.energyDischargeHighVoltageStorageMaximalDynamic;
                     if (typeof pres === 'number' && typeof maxE === 'number' &&
                         isFinite(pres) && isFinite(maxE) && maxE > 50 && maxE < 65530 && pres >= 0 && pres <= maxE) {
-                        this.live.someipSocPct = (pres / maxE) * 100;
+                        this._sample('someipSocPct', (pres / maxE) * 100);
                         this.live.hvEnergyRaw = pres + '/' + maxE;
                     }
                     markReal();
@@ -2077,7 +2078,7 @@ class SignalHub {
                     markReal();
                 }
                 const oil2 = sc('temp', v.oilTemperature);
-                if (oil2 !== null && this.live.oilTempC === undefined) this.live.oilTempC = oil2;
+                if (oil2 !== null && this.live.oilTempC === undefined) this._sample('oilTempC', oil2);
             },
         });
 
@@ -2122,7 +2123,7 @@ class SignalHub {
             },
             statusActualValueTorque2: (v) => {
                 if (v && typeof v.actualValueTorqueCrankshaft === 'number' && v.actualValueTorqueCrankshaft < 4095) {
-                    this.live.torqueNm = v.actualValueTorqueCrankshaft * 0.5 - 1023.5;
+                    this._sample('torqueNm', v.actualValueTorqueCrankshaft * 0.5 - 1023.5);
                 }
             },
         });
@@ -2174,7 +2175,7 @@ class SignalHub {
                 if (typeof rawCh === 'number' && isFinite(rawCh) && rawCh < 254) {
                     this.live.rawChargeHybrid = rawCh;
                     if (rawCh >= 0 && rawCh <= 100 && this.live.someipSocPct === undefined) {
-                        this.live.someipSocPct = rawCh;
+                        this._sample('someipSocPct', rawCh);
                     }
                     markReal();
                 }
@@ -2233,7 +2234,7 @@ class SignalHub {
                     if (bdsC >= -40 && bdsC <= 180) {
                         if (this._bdsGbxFirst === null) this._bdsGbxFirst = rawGbx;
                         else if (rawGbx !== this._bdsGbxFirst) this._bdsGbxMoved = true;
-                        this.live.gearboxOilBdsC = bdsC;
+                        this._sample('gearboxOilBdsC', bdsC);
                         const egsFresh = this.live.gearboxOilEgsT && (Date.now() - this.live.gearboxOilEgsT < 20000);
                         if (!egsFresh && (this._bdsGbxMoved || this._egsFails >= 3 || this.live.gearboxOilEgsC === undefined)) {
                             this.live.gearboxOilC = bdsC;
@@ -2311,7 +2312,7 @@ class SignalHub {
                 c.predDurMin = v.predictionChargingDuration;
             }
             if (typeof v.displayActValueSoc === 'number' && v.displayActValueSoc >= 0 && v.displayActValueSoc <= 100 && this.live.someipSocPct === undefined) {
-                this.live.someipSocPct = v.displayActValueSoc;
+                this._sample('someipSocPct', v.displayActValueSoc);
             }
             markReal();
         };
@@ -2370,7 +2371,7 @@ class SignalHub {
 
         watch('de.bmw.infotainment.KombiIF', {
             statusRangeTankStatus: (v) => {
-                if (v && typeof v.range === 'number' && v.range < 4095) this.live.frangeKm = v.range;
+                if (v && typeof v.range === 'number' && v.range < 4095) this._sample('frangeKm', v.range);
                 if (v && typeof v.mileageKilometre === 'number' && v.mileageKilometre < 16777215) {
                     this.live.odoKm = v.mileageKilometre;
                 }
@@ -2632,6 +2633,11 @@ class SignalHub {
         }
     }
 
+    _sample(key, value) {
+        this.live[key] = value;
+        this.sampleTimes[key] = Date.now();
+    }
+
     /**
      * Dynamically start/stop optional SOME/IP proxies and gate UDS polling based on active settings
      * so disabled features consume zero bus bandwidth or CPU wakeups.
@@ -2664,6 +2670,7 @@ class SignalHub {
         );
         const wantNav = (enabled && ((wantHud && (s.hudNavMode || 'own_nav_minimap') !== 'yield_route') || wantClusterNav)) || forceAll;
 
+        const info = wantPanel && s.mapHostMode !== 'native' && s.mapHostMode !== 'off' && s.infoEnabled ? require('./info_bar').slots(s) : [];
         const crMode = s.cornerRightDisplay || 'auto';
         const clMode = s.cornerLeftDisplay || 'oil_cool';
         const smartAlerts = s.smartAlerts !== false;
@@ -2683,9 +2690,9 @@ class SignalHub {
             consumption: wantConsumption,
             brakeUds: (enabled && ((wantCluster && (s.brakeIndicator || 'bar_num') !== 'off') || (wantHud && anyHudBrake))) || forceAll,
             hvUds: (enabled && veh !== 'ice') || forceAll,
-            v12Uds: (enabled && (smartAlerts || (wantPanel && (s.widgetTrip !== false || Boolean(s.widgetTpms))) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
-            gbxUds: (enabled && (smartAlerts || (wantPanel && (s.widgetTrip !== false || Boolean(s.widgetTpms))) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
-            iatUds: (enabled && wantCluster && (crMode === 'iat' || crMode === 'auto')) || forceAll,
+            v12Uds: info.indexOf('v12') >= 0 || (enabled && (smartAlerts || (wantPanel && (s.widgetTrip !== false || Boolean(s.widgetTpms))) || (wantCluster && (crMode === 'auto' || crMode === 'v12')))) || forceAll,
+            gbxUds: info.indexOf('gearboxOilC') >= 0 || (enabled && (smartAlerts || (wantPanel && (s.widgetTrip !== false || Boolean(s.widgetTpms))) || (wantCluster && (clMode === 'oil_gbx' || crMode === 'gbx')))) || forceAll,
+            iatUds: info.indexOf('iatC') >= 0 || (enabled && wantCluster && (crMode === 'iat' || crMode === 'auto')) || forceAll,
         };
 
         if (!this._started || this.stopped) return this._demand;
@@ -3056,7 +3063,7 @@ class SignalHub {
         ];
         for (let i = 0; i < map.length; i++) {
             const [corner, pf, tf, tgf] = map[i];
-            if (kind === 'pressure' && typeof v[pf] === 'number') this.tpmsRaw.p[corner] = v[pf];
+            if (kind === 'pressure' && typeof v[pf] === 'number') { this.tpmsRaw.p[corner] = v[pf]; this.sampleTimes[corner] = Date.now(); }
             else if (kind === 'target' && typeof v[tgf] === 'number') this.tpmsRaw.target[corner] = v[tgf];
             else if (kind === 'temp' && typeof v[tf] === 'number') this.tpmsRaw.temp[corner] = v[tf];
         }
@@ -3238,7 +3245,7 @@ class SignalHub {
         const readSmeSocAndTemp = () => exclusive(async () => {
             const socVal = await this.readers.sme.value('soc', smeSocList);
             if (typeof socVal === 'number') {
-                this.live.udsSoc = socVal;
+                this._sample('udsSoc', socVal);
                 this.uds.smeAnswered = true;
                 if (!this.lastRealSignalT) this.lastRealSignalT = Date.now();
             }
@@ -3370,7 +3377,7 @@ class SignalHub {
                     this.dsc.probed = false;
                     await probeDscOnce();
                     const v12Val = await this.readers.dme.value('v12', dmeCfg.v12 || []);
-                    if (typeof v12Val === 'number') this.live.v12 = v12Val;
+                    if (typeof v12Val === 'number') this._sample('v12', v12Val);
                     if (!link.silent(egsCfg.ecu || 24)) {
                         const gbVal = await this.readers.egs.value('gearboxOil', egsCfg.gearboxOil || []);
                         if (typeof gbVal === 'number') {
@@ -3382,7 +3389,7 @@ class SignalHub {
                     }
                     if (!link.silent(dmeCfg.ecu || 18)) {
                         const iatVal = await this.readers.dme.value('iat', dmeCfg.iat || []);
-                        if (typeof iatVal === 'number') this.live.iatC = iatVal;
+                        if (typeof iatVal === 'number') this._sample('iatC', iatVal);
                     }
                 }, false);
             } catch (e) {
@@ -3499,7 +3506,7 @@ class SignalHub {
                             }
                             if (this.live.oilTempC === undefined) {
                                 const oilVal = await this.readers.dme.value('oil', dmeCfg.oil || []);
-                                if (typeof oilVal === 'number') this.live.oilTempC = oilVal;
+                                if (typeof oilVal === 'number') this._sample('oilTempC', oilVal);
                             }
                         }, false);
                     }
@@ -3511,7 +3518,7 @@ class SignalHub {
                     if (!link.silent(dmeCfg.ecu || 18)) {
                         await exclusive(async () => {
                             const v12Val = await this.readers.dme.value('v12', dmeCfg.v12 || []);
-                            if (typeof v12Val === 'number') this.live.v12 = v12Val;
+                            if (typeof v12Val === 'number') this._sample('v12', v12Val);
                         }, false);
                     }
                 }
@@ -3536,7 +3543,7 @@ class SignalHub {
                 if (this._demand.iatUds && slowTick % 6 === 4 && !link.silent(dmeCfg.ecu || 18)) {
                     await exclusive(async () => {
                         const iatVal = await this.readers.dme.value('iat', dmeCfg.iat || []);
-                        if (typeof iatVal === 'number') this.live.iatC = iatVal;
+                        if (typeof iatVal === 'number') this._sample('iatC', iatVal);
                     }, false);
                 }
             } catch (e) {
@@ -3702,6 +3709,18 @@ class SignalHub {
         }
 
         return {
+            // Keep the Info Bar on measured HV power, excluding the FastKw needle estimate.
+            measuredHvKw: ipcFresh && Number.isFinite(this.ipc.kw) ? this.ipc.kw : l.udsKw,
+            sampleTimes: Object.assign({}, this.sampleTimes, {
+                boostBar: l.boostT,
+                gearboxOilC: l.gearboxOilEgsC !== undefined && now - l.gearboxOilEgsT < 20000
+                    ? l.gearboxOilEgsT : (l.gearboxOilBdsC !== undefined && (this._bdsGbxMoved || this._egsFails >= 3 || l.gearboxOilEgsC === undefined)
+                        ? this.sampleTimes.gearboxOilBdsC : l.gearboxOilEgsT),
+                soc: ipcFresh && Number.isFinite(this.ipc.soc) ? this.ipc.t :
+                    (l.udsSoc !== undefined ? this.sampleTimes.udsSoc : this.sampleTimes.someipSocPct),
+                hvKw: ipcFresh && Number.isFinite(this.ipc.kw) ? this.ipc.t : l.udsKwT,
+                frangeKm: ipcFresh && Number.isFinite(this.ipc.frange) ? this.ipc.t : this.sampleTimes.frangeKm,
+            }),
             speedKmh: l.speedKmh !== undefined ? l.speedKmh : null,
             rpm: l.rpm !== undefined ? l.rpm : 0,
             mdriveActive: Boolean(l.mdriveActive),

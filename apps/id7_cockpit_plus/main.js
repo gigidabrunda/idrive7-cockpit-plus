@@ -14,6 +14,7 @@ const fontsMod = require('./kit/fonts');
 const { t: tr, getLanguage, setLanguage } = require('./kit/i18n');
 const { installStockBmwFonts, getFontStatus } = require('./bmw_font');
 const { SignalHub } = require('./signals');
+const { GreenLight } = require('./green_light');
 const { EfficiencyTracker } = require('./efficiency');
 const { VehicleProfile } = require('./vehicle_profile');
 const { OverlayRenderer } = require('./overlay_renderer');
@@ -168,6 +169,7 @@ function createBackgroundRuntime(bg) {
     }
 
     const hub = new SignalHub(bg);
+    const lights = new GreenLight(bg, hub);
     const effTracker = new EfficiencyTracker();
     const profileEval = new VehicleProfile();
     const renderer = new OverlayRenderer({ log, dataDir });
@@ -177,6 +179,9 @@ function createBackgroundRuntime(bg) {
         hub,
         effTracker,
         profileEval,
+        lights,
+        infoUntil: 0,
+        lightUntil: 0,
         renderer,
         diagVisible: false,
         alertPreviewKey: null,
@@ -218,7 +223,14 @@ function createBackgroundRuntime(bg) {
                 state.alertPreviewKey = null;
                 state.alertPreviewUntilMs = 0;
             }
-            return { telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec };
+            const light = lights.update(now);
+            const benchDemo = telemetry.demo && process.env.COCKPIT_PLUS_BENCH === '1';
+            const speedAge = now - hub.sampleTimes.speedKmh;
+            const parked = !hub.live.carLocked && (benchDemo || (hub.live.stage === 'P' &&
+                hub.live.speedKmh === 0 && speedAge >= 0 && speedAge <= 1000));
+            return { telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec, light,
+                locked: hub.live.carLocked, infoPreview: parked && state.infoUntil > now,
+                lightPreview: parked && state.lightUntil > now };
         },
         tick(nowMs, forceUi) {
             const now = typeof nowMs === 'number' ? nowMs : Date.now();
@@ -244,6 +256,7 @@ function createBackgroundRuntime(bg) {
             }
             syncLaneAnimTimer(false);
             syncMediaMarqueeTimer(false);
+            lights.stop();
             hub.stop();
             renderer.close();
         },
@@ -341,7 +354,10 @@ function createBackgroundRuntime(bg) {
     renderer.connect();
     hub.syncDemand(settings.values, { diagVisible: false });
 
-    settings.onChange(() => {
+    settings.onChange((key) => {
+        if (key === 'lightProfile' || (key === '_lightCodes' && !settings.get(key))) lights.stop();
+        if (key === 'lightEnabled') state.lightUntil = 0;
+        if (key === 'infoEnabled') state.infoUntil = 0;
         setLanguage(settings.get('uiLanguage') || 'auto');
         hub.syncDemand(settings.values, { diagVisible: state.diagVisible });
         const nowEnabled = settings.get('enabled') !== false;
@@ -441,6 +457,9 @@ mgu.run({
         }
 
         const POS_TARGETS = {
+            info: { label: 'Info Bar', xKey: 'infoX', yKey: 'infoY', minX: -300, maxX: 300, minY: -6, maxY: 420 },
+            lightCluster: { label: 'Cluster light', xKey: 'lightClusterX', yKey: 'lightClusterY', minX: -280, maxX: 280, minY: -102, maxY: 350 },
+            lightHud: { label: 'HUD light', xKey: 'lightHudX', yKey: 'lightHudY', minX: -60, maxX: 60, minY: -28, maxY: 32 },
             turn_card:      { label: 'Top-center iOS turn card', xKey: 'turnCardNudgeX',      yKey: 'turnCardNudgeY',     minX: -520, maxX: 520, minY: -18,  maxY: 500 },
             turn_card_text: { label: 'Turn card text offset',    xKey: 'turnCardTextOffsetX', yKey: 'turnCardNudgeY',     minX: -80,  maxX: 80,  minY: -18,  maxY: 500 },
             eta_pill:       { label: 'Bottom ETA capsule',       xKey: 'etaPillNudgeX',       yKey: 'etaPillNudgeY',      minX: -520, maxX: 520, minY: -560, maxY: 60  },
@@ -465,10 +484,12 @@ mgu.run({
             const step = currentPosStep();
             const vx = Math.round(Number(settings.get(cfg.xKey)) || 0);
             const vy = Math.round(Number(settings.get(cfg.yKey)) || 0);
+            const scaleKey = settings.get('posTarget') + 'Scale';
+            const size = settings.item(scaleKey) ? '  |  ' + tr(settings.display(scaleKey)) : '';
             const fmtSigned = (n) => (n > 0 ? ('+' + n) : String(n));
             setTwoRow(
                 'POS_STATUS',
-                tr(cfg.label) + '  |  X ' + fmtSigned(vx) + ' px, Y ' + fmtSigned(vy) + ' px',
+                tr(cfg.label) + '  |  X ' + fmtSigned(vx) + ' px, Y ' + fmtSigned(vy) + ' px' + size,
                 tr('Step') + ': ' + step + ' px  |  X [' + cfg.minX + '..+' + cfg.maxX + '], Y [' + cfg.minY + '..+' + cfg.maxY + ']'
             );
         }
@@ -880,6 +901,43 @@ mgu.run({
             syncLayoutPosStatus();
             ui.open('LAYOUT_POS');
         }
+
+        const extras = ['info', 'lightCluster', 'lightHud'];
+        extras.forEach(k => ui.onClick('BTN_' + k, () => openLayoutPos(k)));
+        ui.onClick('BTN_SIZE', () => {
+            const k = settings.get('posTarget');
+            if (extras.indexOf(k) >= 0) {
+                settings.cycle(k + 'Scale');
+                syncLayoutPosStatus();
+            }
+        });
+        ['INFO_BAR', 'GREEN_LIGHT'].forEach((screen, index) => {
+            const prefix = index ? 'light' : 'info';
+            const button = index ? 'BTN_LIGHT_' : 'BTN_INFO_';
+            ui.onClick('BTN_' + screen, () => ui.open(screen));
+            ui.onClick(button + 'PREVIEW', () => {
+                runtime[prefix + 'Until'] = Date.now() + 15000;
+                tick(Date.now(), true);
+            });
+            ui.onClick(button + 'POS', () => {
+                extras.filter(k => k.indexOf(prefix) === 0).forEach(k => {
+                    settings.set(k + 'X', 0);
+                    settings.set(k + 'Y', 0);
+                });
+            });
+            ui.onClick(button + 'RESET', () => {
+                settings.schema.filter(it => it.key.indexOf(prefix) === 0).forEach(it => {
+                    if (settings.get(it.key) !== it.default) settings.set(it.key, it.default);
+                });
+                runtime[prefix + 'Until'] = 0;
+                if (index) settings.set('_lightCodes', null);
+            });
+        });
+        ui.onClick('BTN_LEARN', () => settings.set('_lightCodes', null));
+        ui.onClick('BTN_TEST_GONG', async () => {
+            const ok = await runtime.lights.gong(true);
+            ui.text('BTN_TEST_GONG', tr(ok ? 'Gong requested' : 'Gong unavailable - enable in Park'));
+        });
 
         ui.onClick('BTN_LAYOUT_POS', () => {
             openLayoutPos(null);
