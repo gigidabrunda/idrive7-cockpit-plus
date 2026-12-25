@@ -1,11 +1,17 @@
-# KAFAS Live Diagnostics · Cockpit+ 0.9.32
+# KAFAS Live Diagnostics · Cockpit+ 0.9.33
 
 ## First drive on a USDM M440i
 
 1. While parked, enable Cockpit+ and **Green Light Alert**. Select **Auto**. Leave **BMW Gong**, **Show on Cluster** and **Show on HUD** off for silent observation. The detector still runs. No coding or extra app is needed.
 2. Open **Green Light Alert → KAFAS Live Diagnostics**. The same screen is under **Live Telemetry & Diagnostics**. Select **Start / stop signal recording** once. Check that the status changes to **Recording**. You can leave the screen.
 3. Drive normally. Have a passenger observe the page or review the recording afterwards. Never use an indicated color to decide when to move. A signal can belong to a different lane.
-4. In Park, select **Start / stop signal recording** again if still recording. Wait for the saved filename. Choose **Export diagnostics** to save a snapshot with the latest learning state. If you need to share it, retrieve the file from the installed app's data directory using your existing authorized file access.
+4. In Park, select **Start / stop signal recording** again if still recording. Wait for the saved filename. Choose **Export diagnostics** to save a snapshot with the latest learning state. Select **Last recording + QR** or **Last export + QR** to review the corresponding file directly on the display.
+
+## Sharing a report while parked
+
+Photograph the frozen screen or scan the QR with a phone reader that supports plain text. Copy the result into a message. No network or file access is needed. Press Back and reopen to refresh.
+
+**Live snapshot + QR** captures current session counters and learning without saving a file. **Last recording + QR** reads the last completed recording. **Last export + QR** reads the latest diagnostic export. Saved reports include the most frequent raw camera codes and a sample from a stop in Drive when available. Session counts and recent changes can include events before recording started. The QR contains a summary in English. Full frame history stays in the local JSON files.
 
 ## Reading the screen
 

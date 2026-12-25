@@ -2,7 +2,7 @@
   "id": "id7_cockpit_plus",
   "title": "Cockpit+",
   "description": "Cockpit+ for BMW iDrive 7 (KOMBI4 + HUD): calibrated KOMBI4 bezel SDF FullView with 340/7 halo & custom fade width, symmetric Center Small Map (0x203), Pure Stock 0x100+0x200 mode, smooth BC card cycling, raised 5AU turn card & ETA pill, and bold HUD navigation",
-  "version": "0.9.32",
+  "version": "0.9.33",
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "idrive7-cockpit-plus",
@@ -753,6 +753,21 @@
           "BMW Foresight"
         ],
         [
+          "button",
+          "BTN_REPORT_RECORDING",
+          "Last recording + QR"
+        ],
+        [
+          "button",
+          "BTN_REPORT_LIVE",
+          "Live snapshot + QR"
+        ],
+        [
+          "button",
+          "BTN_REPORT_EXPORT",
+          "Last export + QR"
+        ],
+        [
           "tworow",
           "KAFAS_OBJECT",
           "Lights / Last ID / Raw code"
@@ -863,6 +878,12 @@
           "Last 10 transitions"
         ]
       ]
+    },
+    {
+      "name": "KAFAS_REPORT",
+      "kind": "canvas",
+      "title": "KAFAS report",
+      "chrome": false
     }
   ],
   "settings": [

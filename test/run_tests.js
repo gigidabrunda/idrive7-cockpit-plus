@@ -1023,6 +1023,15 @@ function inBox(x, y, box) {
             const report = JSON.parse(fs.readFileSync(path.join(dataDir, 'kafas-diagnostics.json'), 'utf8'));
             assert.strictEqual(report.summary.sources.camera.count, 0);
             assert.strictEqual(report.summary.sources.camera.status, 'Subscription error');
+            let picture;
+            hu.ui._image = (name, cv) => { if (name === 'KAFAS_REPORT_GFX') picture = cv; };
+            for (const kind of ['RECORDING', 'LIVE', 'EXPORT']) {
+                picture = null;
+                await click('BTN_REPORT_' + kind);
+                assert(hu.stack.includes('KAFAS_REPORT'));
+                assert(picture && picture.w === 1600 && picture.h === 520);
+                await hu.ui.close('KAFAS_REPORT');
+            }
             await click('BTN_lightHud');
             await click('BTN_POS_DOWN');
             assert.strictEqual(hu.settings.get('lightHudY'), 10);
