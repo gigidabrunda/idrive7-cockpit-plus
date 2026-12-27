@@ -3401,7 +3401,11 @@ function inBox(x, y, box) {
         const repoApp = mguRepo.components.find((c) => c.id === 'id7_cockpit_plus');
         assert(repoApp && repoApp.version === appSpec.version);
         assert.deepStrictEqual(repoApp.requires, appSpec.requires);
-        assert(fs.existsSync(path.join(ROOT, repoApp.icon)));
+        assert.strictEqual(path.join(ROOT, repoApp.path), APP_DIR);
+        assert(fs.existsSync(path.join(ROOT, repoApp.path, repoApp.icon)));
+        assert.strictEqual(repoApp.build.output, 'dist/{id}@{version}.tgz');
+        assert(repoApp.build.args.includes('--omit-sdk'));
+        assert(repoApp.build.shared.every(dir => fs.existsSync(path.join(ROOT, dir))));
         assert(fs.existsSync(path.join(ROOT, repoApp.build.python)));
 
         const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));

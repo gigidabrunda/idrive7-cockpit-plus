@@ -42,9 +42,13 @@ These additions have only been tested in software. The light indicator can miss 
 
 1. Park, save screenshots of settings and keep a separate copy of the previous release. Removing an app deletes its local data. Leave Store, updater and mgu-deploy installed. The original tools require mgu-deploy 0.8.35 or newer.
 2. Under Installed, remove old Cockpit+, its FullView Companion, the old Maps on cluster app, then waze-on-cluster 2.9.8 and cluster-render 2.9.11. Stop if another app depends on either tool. Follow any restart prompts. The old versions satisfy numeric minimums but lack the upstream layout protocol.
-3. Use the test USB only. Copy the extracted mgu-repo folder to the stick root. Under Sources check for the USB catalogs, select All sources, then install Maps on cluster 0.11.7 from robertnisipeanu/idrive-apps. Check cluster-render 0.11.5 and waze-on-cluster 0.21.5. Install Cockpit+ 0.9.35 from USB. The [Store guide](https://github.com/robertnisipeanu/mgu-store#offline-usb-stick) covers USB discovery.
-4. Restart the head unit, select Instrument cluster → Central display area → Map view and reconnect the phone. Select FullView Map. The layout is negotiated on phone connection. Check both edges, day/night modes, call recovery, Center and Pure Stock. Stock zoom and standby now follow upstream defaults. On Android Auto use 5 GHz for this layout.
-5. To roll back, unplug the test USB. Remove Cockpit+, Maps on cluster, waze-on-cluster and cluster-render in that order, respecting dependency checks. Use the separate rollback USB or the previous release source to install Cockpit+ 0.9.34 with the companion and 2.x tools, then Maps on cluster 0.7.1. Restart and reconnect. Settings must be restored separately.
+3. In **Sources**, remove the `gigidabrunda/idrive7-cockpit-plus` source if already listed. Use **Add source** with the same repository, then **Branch → experiment/upstream-fullview**. The Store only lists a repository once. Keep `robertnisipeanu/idrive-apps` on **Releases**.
+4. Use **Settings → Check now**. Install **Maps on cluster** from Robert's source. Verify cluster-render 0.11.5 and waze-on-cluster 0.21.5 or newer from that source. Then install **Cockpit+ 0.9.35** from the experimental branch. The Store builds the app with mgu-python. See the [source guide](https://github.com/robertnisipeanu/mgu-store#sources).
+5. Restart the head unit, select Instrument cluster → Central display area → Map view and reconnect the phone. Select FullView Map. The layout is negotiated on phone connection. Check both edges, day/night modes, call recovery, Center and Pure Stock. Stock zoom and standby now follow upstream defaults. On Android Auto use 5 GHz for this layout.
+
+### Return to Releases
+
+Remove the experimental Cockpit+ app and the Maps on cluster app, then waze-on-cluster and cluster-render, respecting dependency checks. Remove the experimental source. Add `gigidabrunda/idrive7-cockpit-plus` again and select **Releases**. Check for updates, install Cockpit+ with its companion and 2.x tools from that source, then its Maps on cluster app. Verify versions before installing. The Releases channel currently serves 0.9.34 and can advance. Restart and reconnect. Restore settings separately.
 
 ### Build and test
 
@@ -57,10 +61,9 @@ make -C "$IDRIVE_APPS/native/cluster-render" build/host/host_service
 node test/upstream_host.js "$IDRIVE_APPS/native/cluster-render/build/host/host_service"
 node test/check_mask.js > dist/check-mask.html
 # Open dist/check-mask.html in a WebGL browser.
-node "$MGU_STORE/deploy/mgu-install.js" usb-repo /Volumes/STICK "$PWD/dist" github:robertnisipeanu/idrive-apps
 ```
 
-The catalog lists only the production app. Avoid copying the entire dist directory, which may also contain older builds. The branch workflow uploads a build artifact without publishing to the production Store feed.
+MGU Store reads mgu-repo.json on this branch. The branch workflow does not publish to the production Releases feed.
 
 ## Credits & License
 
