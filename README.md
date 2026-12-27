@@ -4,10 +4,10 @@
 
 **BMW iDrive 7 (MGU / KOMBI4 + HUD) FullView Navigation & Digital Cockpit Suite**
 
-> [!NOTE]
-> **Real-Vehicle Verified (`v0.9.30` / upstream `v0.9.29`)**: Transparency-feathered FullView map projection, OEM-style Center Small Map (`0x100` map + Cockpit+ right BC widgets), zoomed Pure Stock mode, GPU-accelerated speedometer (sport fonts + optional speed offset), hardware-verified `0x40` BC stalk detection (100% immune to flash-to-pass high-beam and turn signals), adaptive BEV/PHEV/ICE & anti-blackbox protection, BDC sleep guard, and `zh-CN` / `zh-TW` / `en` localization have been verified on **BMW iDrive 7 (MGU + KOMBI4 + CarPlay)**. Always back up your configuration and **never uninstall `mgu-store` or `mgu-deploy`**.
+> [!WARNING]
+> Experimental **0.9.35** on `experiment/upstream-fullview`. The new mask has only been tested in software. Verify the speed display, dials and warning visibility while parked before driving. Use Pure Stock if the panel looks wrong.
 
-**Cockpit+** is an open-source, read-only UDS **BMW iDrive 7 (MGU / KOMBI4 + HUD)** FullView navigation and digital cockpit suite packaged for **MGU Store (Releases feed)**. Adding **`gigidabrunda/idrive7-cockpit-plus`** delivers `1632px` CarPlay / Android Auto cluster projection alongside calibrated KOMBI4 & HUD widgets.
+This branch builds one Cockpit+ app. It uses the original [idrive-apps](https://github.com/robertnisipeanu/idrive-apps/tree/fde3b8c19a9be1e347c74876f7919c2b3504c736) components. The bundled MPL-2.0 JavaScript client is copied from that revision. No native patch or companion tool is installed by Cockpit+.
 
 ### KAFAS Live Diagnostics in v0.9.34
 
@@ -19,19 +19,12 @@ Enable **Green Light Alert** and choose **Auto**. For a silent test, switch off 
 
 These additions have only been tested in software. The light indicator can miss or misidentify a signal. Always check the actual traffic light and road. See the [configuration, verification results and G23 checklist](docs/optional-widgets.md).
 
-### Fork Changes (`gigidabrunda/idrive7-cockpit-plus` v0.9.30)
-
-- **FullView Startup Host-Anchor Fix (upstream #34)**: Keeps a 2×2 fully transparent (`alpha = 0`) anchor layer on `panel` (`0x203`) whenever `fullview_dials` is active, so FullView initializes automatically on startup even when all optional widgets and alerts are disabled.
-- **Reliable Post-Call FullView Recovery (upstream #31)**: Hardens `ConnectivityAggregator` call-state decoding (`decodeCallState`) for negative/terminal strings and out-of-range enum codes, adds 5-second state polling, and restores FullView cleanly after a call ends.
-- **`Yield cluster during phone calls` Toggle (`phoneCallYield`)**: Added under **General** (`true` by default) so users can choose whether Cockpit+ yields the cluster to the native BMW call card or keeps FullView visible during phone calls.
-- **One-Click Upstream Sync (`Sync from Upstream & Release`)**: GitHub Actions workflow to merge updates from `Hyperionism/idrive7-cockpit-plus`, run the full verification suite, and rebuild all 5 MGU Store release artifacts.
-
 ### Key Features
 
 - **Three Streamlined Map Modes** (single unified selector, no redundant slot toggle):
-  1. **`FullView Map (fullview_dials`, default)**: Uses `cluster-render 2.9.11`'s **transparency-first analytic KOMBI4 bezel SDF shader** for smooth, natural dial blending and gentle bottom clearance, with preset and custom **`28..160 px`** feather widths, auto-enabling the GPU speedometer, right-wing BC cards, turn card, ETA pill, and outer vitals.
+  1. **FullView Map** requests `id7_cockpit_plus/fullview` at 1632×720, offset 144,0 on panel 0x203. A non-exclusive overlay at z = -1000 multiplies underlying RGBA by the KOMBI4 aperture, beneath the widgets. The renderer must advertise host layers, host layouts and custom blending, then report the effect shown before the app hosts the map. The 28–160 px fade uses fixed geometry because the effect cannot read the video's brightness. It affects lower layers in the same rectangle. Check for unintended clipping with other panel apps disabled first.
   2. **`Center Small Map (center_panel)`**: Unhosts the map cleanly to BMW's native `0x100` trapezoid slot with the native OEM digital speed readout while keeping **Cockpit+'s self-drawn right BC cards, top turn card, bottom ETA pill, and outer vitals** active on `0x203`.
-  3. **`Pure Stock Map (native)`**: Releases `panel 0x203` completely for genuine stock `0x100` map (with `waze-on-cluster 2.9.8`'s ~1.33x centered zoom crop) and stock `0x200` BC card, while HUD (`0x323`) remains active.
+  3. **`Pure Stock Map (native)`**: Releases `panel 0x203` completely for genuine stock `0x100` map and stock `0x200` BC card, while HUD (`0x323`) remains active.
 - **GPU-Accelerated Speedometer**:
   - Uses `cluster-render`'s native GPU text layer (4-byte aligned R8 glyph atlas) + event-driven `statusCarSpeed2` updates for crisp, low-latency speed readouts.
   - Configurable **Sport Italic / Sport Bold / OEM** fonts, **4 size scales**, and optional **speed display offset compensation** (OEM curve or manual ±km/h).
@@ -45,40 +38,29 @@ These additions have only been tested in software. The light indicator can miss 
 - **HUD (`0x323`) & Apple Maps Pure Map-Only Mode**:
   - CJK street & highway exit banner, lead-car headway, 3-line vitals, vector HUD navigation that yields on OEM junction mini-maps, and pure map-only Apple Maps routing without duplicate grey cards.
 
-### Components
+### Switching from 0.9.34
 
-| Component | Kind | Version | Purpose |
-| :--- | :--- | :--- | :--- |
-| **`cluster-render`** | Tool | `2.9.11` | RAMSES 19 + Dcsm2 cluster/HUD compositor with `1632x720`, `host_layers`, native GPU text layers & transparency-feathered KOMBI4 bezel SDF shader |
-| **`waze-on-cluster`** | Tool | `2.9.8` | FullView CarPlay / AA H.264 decoder (`1632x720`, `--safe 560x500+536+110`, standby keep-alive, centered `0x100` zoom crop) + HUD projection |
-| **`robertn_waze_cluster`** | App | `0.7.1` | *Maps on Cluster* iDrive UI (recognizes `1632x720` FullView patching) |
-| **`cockpit-fullview`** | Tool | `1.1.0` | Reversibly repairs conflicting `cluster-render.local.conf` overrides and disables overlapping native C++ pods |
-| **`id7_cockpit_plus`** | App | `0.9.34` | **Cockpit+**: alpha-feathered FullView, OEM-style `0x100` Center Small Map + BC cards, GPU speedometer + offset, `0x40` BC cycling, Efficiency & Vehicle Health BC widgets, adaptive vehicle/anti-blackbox, `zh-CN`/`zh-TW`/`en`, HUD nav, Position Studio, startup/call recovery fixes & `phoneCallYield` toggle |
+1. Park, save screenshots of settings and keep a separate copy of the previous release. Removing an app deletes its local data. Leave Store, updater and mgu-deploy installed. The original tools require mgu-deploy 0.8.35 or newer.
+2. Under Installed, remove old Cockpit+, its FullView Companion, the old Maps on cluster app, then waze-on-cluster 2.9.8 and cluster-render 2.9.11. Stop if another app depends on either tool. Follow any restart prompts. The old versions satisfy numeric minimums but lack the upstream layout protocol.
+3. Use the test USB only. Copy the extracted mgu-repo folder to the stick root. Under Sources check for the USB catalogs, select All sources, then install Maps on cluster 0.11.7 from robertnisipeanu/idrive-apps. Check cluster-render 0.11.5 and waze-on-cluster 0.21.5. Install Cockpit+ 0.9.35 from USB. The [Store guide](https://github.com/robertnisipeanu/mgu-store#offline-usb-stick) covers USB discovery.
+4. Restart the head unit, select Instrument cluster → Central display area → Map view and reconnect the phone. Select FullView Map. The layout is negotiated on phone connection. Check both edges, day/night modes, call recovery, Center and Pure Stock. Stock zoom and standby now follow upstream defaults. On Android Auto use 5 GHz for this layout.
+5. To roll back, unplug the test USB. Remove Cockpit+, Maps on cluster, waze-on-cluster and cluster-render in that order, respecting dependency checks. Use the separate rollback USB or the previous release source to install Cockpit+ 0.9.34 with the companion and 2.x tools, then Maps on cluster 0.7.1. Restart and reconnect. Settings must be restored separately.
 
-### Install via MGU Store (Releases Feed)
-
-1. Connect the head unit to Wi-Fi / hotspot and open **MGU Store → Sources**.
-2. Add a **Releases** source:
-   ```text
-   gigidabrunda/idrive7-cockpit-plus
-   ```
-3. Install **`Cockpit+` (`id7_cockpit_plus`)** (auto-resolves `cluster-render`, `waze-on-cluster`, and `cockpit-fullview`) and **`Maps on cluster` (`robertn_waze_cluster`)**.
-4. Reboot iDrive once (hold the volume knob for ~30 seconds).
-
-> [!IMPORTANT]
-> - **Never uninstall `mgu-store` or `mgu-deploy`.**
-> - **Before installing or updating**, if you previously added `Hyperionism/idrive7-cockpit-plus` or any other source that provides `cluster-render` or `waze-on-cluster`, please **remove those other sources in MGU Store → Sources and keep only `gigidabrunda/idrive7-cockpit-plus`** (among sources carrying those components), then install/update cleanly without version conflicts.
-
-### Local Build & Test
+### Build and test
 
 ```sh
-python3 vendor/cauliflowermossgrape-idrive7-apps/kit/tools/build.py --app-root . --stub-sdk id7_cockpit_plus
-REQUIRE_DIST=1 node test/run_tests.js
-node test/fullview_companion_test.js
-npm run bench
+npm run build:stub
+REQUIRE_DIST=1 npm test
+node release/build_catalog.js
+# Optional integration checks with upstream checkouts
+make -C "$IDRIVE_APPS/native/cluster-render" build/host/host_service
+node test/upstream_host.js "$IDRIVE_APPS/native/cluster-render/build/host/host_service"
+node test/check_mask.js > dist/check-mask.html
+# Open dist/check-mask.html in a WebGL browser.
+node "$MGU_STORE/deploy/mgu-install.js" usb-repo /Volumes/STICK "$PWD/dist" github:robertnisipeanu/idrive-apps
 ```
 
----
+The catalog lists only the production app. Avoid copying the entire dist directory, which may also contain older builds. The branch workflow uploads a build artifact without publishing to the production Store feed.
 
 ## Credits & License
 

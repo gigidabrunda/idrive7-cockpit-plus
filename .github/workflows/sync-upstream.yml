@@ -188,8 +188,7 @@ jobs:
           REQUIRE_DIST: "1"
         run: |
           python3 vendor/cauliflowermossgrape-idrive7-apps/kit/tools/build.py --app-root . --stub-sdk id7_cockpit_plus
-          node test/run_tests.js
-          node test/fullview_companion_test.js
+          npm test
           rm -rf dist/
 
       - name: Commit and push synced main branch

@@ -600,6 +600,9 @@ def build(app_id, language='en', omit_sdk=False):
               open(os.path.join(src, 'config', 'base.json'), 'w', encoding='utf-8', newline='\n'), indent=2)
     # app code
     adir = os.path.join(APPS, app_id)
+    layouts = os.path.join(adir, 'cluster-map-layouts.json')
+    if os.path.isfile(layouts):
+        shutil.copy(layouts, src)
     fetch_assets(adir, spec.get('assets', []))
     # app.json "shared" names .js files in the repo's shared/ folder; they ship next to the app's own .js.
     # An app's own file of the same name wins.

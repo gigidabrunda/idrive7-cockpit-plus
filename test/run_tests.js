@@ -3386,9 +3386,9 @@ function inBox(x, y, box) {
         assert.strictEqual(appSpec.id, 'id7_cockpit_plus');
         assert.strictEqual(appSpec.title, 'Cockpit+');
         assert.strictEqual(appSpec.loggingId, 'OA7C');
-        assert.strictEqual(appSpec.requires && appSpec.requires['cluster-render'], '2.9.11');
-        assert.strictEqual(appSpec.requires && appSpec.requires['waze-on-cluster'], '2.9.8');
-        assert.strictEqual(appSpec.requires && appSpec.requires['cockpit-fullview'], '1.1.0');
+        assert.strictEqual(appSpec.requires && appSpec.requires['cluster-render'], '0.11.5');
+        assert.strictEqual(appSpec.requires && appSpec.requires['waze-on-cluster'], '0.21.5');
+        assert.strictEqual(appSpec.requires && appSpec.requires['cockpit-fullview'], undefined);
         assert(!appSpec.npmFiles, 'jpeg_decoder.js must be bundled directly without npmFiles');
         assert(fs.existsSync(path.join(APP_DIR, 'jpeg_decoder.js')));
 
@@ -3397,11 +3397,10 @@ function inBox(x, y, box) {
 
         const mguRepo = JSON.parse(fs.readFileSync(path.join(ROOT, 'mgu-repo.json'), 'utf8'));
         assert.strictEqual(mguRepo.schema, 1);
-        assert(Array.isArray(mguRepo.components) && mguRepo.components.length === 2);
-        const repoTool = mguRepo.components.find((c) => c.id === 'cockpit-fullview');
+        assert(Array.isArray(mguRepo.components) && mguRepo.components.length === 1);
         const repoApp = mguRepo.components.find((c) => c.id === 'id7_cockpit_plus');
-        assert(repoTool && repoTool.kind === 'tool' && fs.existsSync(path.join(ROOT, repoTool.path, 'component.json')));
         assert(repoApp && repoApp.version === appSpec.version);
+        assert.deepStrictEqual(repoApp.requires, appSpec.requires);
         assert(fs.existsSync(path.join(ROOT, repoApp.icon)));
         assert(fs.existsSync(path.join(ROOT, repoApp.build.python)));
 
@@ -3445,7 +3444,7 @@ function inBox(x, y, box) {
     });
 
     /* 30. FullView Host, Native 0x100 Unhost, and Shader-Level Alpha Cutout Contract */
-    await test('FullView host uses native video-shader mask_mode cutout (zero blackening effects), auto-hides double speed, and falls back without host_mask', async () => {
+    await test('FullView waits for the panel mask and requires upstream layout support', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fullview-shader-mask-test-'));
         const confDir = path.join(tmpDir, 'conf');
         fs.mkdirSync(confDir);
@@ -3527,53 +3526,36 @@ function inBox(x, y, box) {
             telemetry: { speedKmh: 62, rpm: 1650, stage: 'D', program: 'D', gear: 5, navRouteActive: false, navHasLanes: false },
         };
 
-        // 1. Modern cluster-render 2.9.1+ (host_layers: 1, host_mask: 1)
-        const env1 = makeMockCR({ host_layers: 1, host_mask: 1, render_state: 1 });
+        const env1 = makeMockCR({ host_layers: 1, host_layout: 1, render_state: 1 });
         const crStatFile = path.join(tmpDir, 'cr-status.txt');
         fs.writeFileSync(crStatFile, '');
         const r1 = new OverlayRenderer({ ClusterRender: env1.MockCR, confDir, crStatusPath: crStatFile, wazeStatusPath: wazeFile, allowPanel: true });
         r1.connect();
         await wait(50);
 
-        // 1a. Default fullview_dials -> hosts 1632x540 (y=76..616) with mask_mode=1, mask_feather=52, ZERO effect layers, speed ON (auto)
         r1.render(model, { enabled: true }, 1000);
         await wait(50);
-
-        const hostOps1 = env1.ops.filter((o) => o.op === 'host');
-        assert(hostOps1.length >= 1, 'fullview_dials must host map on panel');
-        const lastHost1 = hostOps1[hostOps1.length - 1];
-        assert.deepStrictEqual({ into: lastHost1.into, x: lastHost1.x, y: lastHost1.y, w: lastHost1.w, h: lastHost1.h, mask_mode: lastHost1.mask_mode, mask_feather: lastHost1.mask_feather }, {
-            into: 'panel', x: 144, y: 76, w: 1632, h: 540, mask_mode: 1, mask_feather: 52,
-        });
-        assert.strictEqual(env1.ops.some((o) => o.op === 'layer' && o.kind === 'effect'), false, 'must NEVER create separate effect mask layer');
+        const mask = env1.ops.find(o => o.op === 'layer' && o.kind === 'effect');
+        assert(mask && mask.target === 'panel' && mask.class === 'overlay');
+        assert.deepStrictEqual([mask.blend_src, mask.blend_dst, mask.blend_src_alpha, mask.blend_dst_alpha],
+            ['zero', 'src_alpha', 'zero', 'src_alpha']);
+        assert(!env1.ops.some(o => o.op === 'host'));
+        r1.cr.emit('layer', mask.ref, 'shown');
+        await wait(50);
+        const host = env1.ops.find(o => o.op === 'host');
+        assert.deepStrictEqual([host.into, host.x, host.y, host.w, host.h, host.layout],
+            ['panel', 144, 0, 1632, 720, 'id7_cockpit_plus/fullview']);
+        assert(!('mask_mode' in host));
         assert.strictEqual(r1.lastSummary.bezelMaskMode, 'dials');
-        assert.strictEqual(r1.lastSummary.showClusterSpeed, true, 'speed overlay auto-enables in calibrated fullview_dials mode');
-
-        // 1b. Legacy fullview normalizes to fullview_dials (mask_mode = 1, feather tight = 36)
-        r1.render(model, { enabled: true, mapHostMode: 'fullview', mapBezelFeather: 'tight' }, 1600);
-        await wait(50);
-        const hostOps2 = env1.ops.filter((o) => o.op === 'host');
-        const lastHost2 = hostOps2[hostOps2.length - 1];
-        assert.strictEqual(lastHost2.mask_mode, 1);
-        assert.strictEqual(lastHost2.mask_feather, 36);
-        assert.strictEqual(r1.lastSummary.hostModeActive, 'fullview_dials');
-        assert.strictEqual(r1.lastSummary.showClusterSpeed, true);
-
-        // 1c. Feather wide = 84
-        r1.render(model, { enabled: true, mapHostMode: 'fullview_dials', mapBezelFeather: 'wide' }, 1900);
-        await wait(50);
-        const hostOps3 = env1.ops.filter((o) => o.op === 'host');
-        const lastHost3 = hostOps3[hostOps3.length - 1];
-        assert.strictEqual(lastHost3.mask_mode, 1);
-        assert.strictEqual(lastHost3.mask_feather, 84);
-
-        // 1c2. Custom feather width ('custom' + mapBezelFeatherCustomPx = 44 -> sends mask_feather: 44)
-        r1.render(model, { enabled: true, mapHostMode: 'fullview_dials', mapBezelFeather: 'custom', mapBezelFeatherCustomPx: 44 }, 2000);
-        await wait(50);
-        const hostCustom = env1.ops.filter((o) => o.op === 'host').pop();
-        assert.strictEqual(hostCustom.mask_mode, 1);
-        assert.strictEqual(hostCustom.mask_feather, 44);
-        assert.strictEqual(r1.lastSummary.mapFeatherPx, 44);
+        for (const [mode, px] of [['standard', 52], ['tight', 36], ['wide', 84], ['custom', 44]]) {
+            r1.render(model, { enabled: true, mapHostMode: 'fullview', mapBezelFeather: mode, mapBezelFeatherCustomPx: 44 }, 2000);
+            await wait(40);
+            const uniform = env1.ops.filter(o => o.op === 'uniform' && o.ref === mask.ref).pop();
+            assert.strictEqual(uniform.name, 'u_feather');
+            assert.strictEqual(Number(uniform.v), px);
+            assert.strictEqual(r1.lastSummary.showClusterSpeed, true);
+        }
+        assert.strictEqual(env1.ops.filter(o => o.op === 'host').length, 1);
 
         // 1d. Center Small Map ('center_panel' / legacy 'center'):
         // Unhosts map back to native BMW 0x100 slot (preserving OEM cutout + OEM speed box) while keeping
@@ -3646,20 +3628,39 @@ function inBox(x, y, box) {
         assert.strictEqual(r1.lastSummary.hostModeActive, 'native');
         assert(env1.ops.some((o) => o.op === 'unhost' && o.target === 'map'), 'disabling must call unhost("map")');
 
+        // Failed mask setup and stale callbacks must never expose an unmasked host.
+        r1.render(model, { enabled: true, mapHostMode: 'fullview_dials' }, 4000);
+        const pending = r1._maskRef;
+        assert(pending && pending !== mask.ref);
+        r1.cr.emit('layer', mask.ref, 'shown');
+        assert.strictEqual(r1.cr.layerHosts.size, 0);
+        r1.cr.emit('layer', pending, 'shown');
+        assert.strictEqual(r1.cr.layerHosts.size, 1);
+        r1.cr.emit('disconnected');
+        assert.strictEqual(r1.cr.layerHosts.size, 0);
+        assert(!r1.cr.layers.has(pending));
+        r1.cr.emit('ready');
+        r1.render(model, { enabled: true }, 4100);
+        const failedRef = r1._maskRef;
+        assert(failedRef && failedRef !== pending);
+        r1.cr.emit('refused', 'layer', failedRef, 'shader failed');
+        r1.cr.emit('layer', failedRef, 'shown');
+        r1.render(model, { enabled: true }, 4200);
+        assert.strictEqual(r1.lastSummary.hostModeActive, 'native');
+        assert.strictEqual(r1.cr.layerHosts.size, 0);
         r1.close();
         env1.closeServer();
 
-        // 2. Older cluster-render <= 2.9.0 without host_mask: fullview_dials safely falls back to native 0x100
-        const env2 = makeMockCR({ host_layers: 1, host_mask: 0, render_state: 1 });
+        // 2. Older cluster-render <= 2.9.0 without host_layout: fullview_dials safely falls back to native 0x100
+        const env2 = makeMockCR({ host_layers: 1, host_layout: 0, render_state: 1 });
         const r2 = new OverlayRenderer({ ClusterRender: env2.MockCR, confDir, wazeStatusPath: wazeFile, allowPanel: true });
         r2.connect();
         await wait(50);
         r2.render(model, { enabled: true, mapHostMode: 'fullview_dials' }, 3000);
         await wait(50);
-        assert.strictEqual(r2.lastSummary.hostModeActive, 'native', 'missing host_mask must safely fall back from fullview_dials to native');
+        assert.strictEqual(r2.lastSummary.hostModeActive, 'native', 'missing host_layout must safely fall back from fullview_dials to native');
         assert.strictEqual(env2.ops.some((o) => o.op === 'layer' && o.kind === 'effect'), false);
         assert.strictEqual(env2.ops.some((o) => o.op === 'host'), false, 'fallback must not host over dials');
-        assert(env2.ops.some((o) => o.op === 'unhost' && o.target === 'map'));
         r2.close();
         env2.closeServer();
 
@@ -3925,7 +3926,10 @@ function inBox(x, y, box) {
         // 2. Bitmap fallback renderSpeedFast(): skips unchanged integers, uploads minimal pixels when speed changes
         const bmpOps = { pixels: [] };
         class BmpCR extends EventEmitter {
-            constructor() { super(); this._n = 1; this.targets = 'map:1088x480,panel:1920x720'; this.hostMask = true; this.hostLayers = true; this.texts = false; }
+            constructor() { super(); this._n = 1; this.targets = 'map:1088x480,panel:1920x720'; this.hostLayout = this.renderState = true; this.hostLayers = true; this.texts = false; }
+            effect() { return this._n++; }
+            uniform(ref) { this.emit('layer', ref, 'shown'); }
+            drop() {}
             connect() { this.emit('ready'); }
             close() {}
             image() { return this._n++; }
@@ -3962,7 +3966,9 @@ function inBox(x, y, box) {
         // 3. GPU native text layer mode (cr.texts = true) + SignalHub.onSpeedChange trigger
         const gpuOps = { fonts: [], texts: [], setTexts: [], sets: [], drops: [], pixels: [] };
         class GpuTextCR extends EventEmitter {
-            constructor() { super(); this._n = 1; this.targets = 'map:1088x480,panel:1920x720'; this.hostMask = true; this.hostLayers = true; this.texts = true; }
+            constructor() { super(); this._n = 1; this.targets = 'map:1088x480,panel:1920x720'; this.hostLayout = this.renderState = true; this.hostLayers = true; this.texts = true; }
+            effect() { return this._n++; }
+            uniform(ref) { this.emit('layer', ref, 'shown'); }
             connect() { this.emit('ready'); }
             close() {}
             image() { return this._n++; }
@@ -4195,7 +4201,7 @@ function inBox(x, y, box) {
     });
 
     /* 35. v0.9.23 Regression Suite: Zoom, Native 0x100 Nav, i18n, Marquee, BC Shadows, Gearbox UDS, BT/USB Media, Disconnected FullView Speed */
-    await test('v0.9.23 regressions: native zoom, 0x100 turn/ETA, multi-lang RHMI, marquee, BC shadows, EGS polling, BT/USB media, CarPlay speed guard', async () => {
+    await test('v0.9.23 regressions: stock map, 0x100 turn/ETA, multi-lang RHMI, marquee, BC shadows, EGS polling, BT/USB media, CarPlay speed guard', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v0923-reg-'));
         const zoomFile = path.join(tmpDir, 'native-zoom');
         const wazeFile = path.join(tmpDir, 'waze-status.json');
@@ -4220,9 +4226,12 @@ function inBox(x, y, box) {
             },
         };
 
-        // 1. Disconnected CarPlay FullView speed guard (Item 9) & nativeMapZoom writer (Item 1)
+        // 1. Disconnected CarPlay FullView speed guard (Item 9) & retired zoom sidecar
         class GuardCR extends EventEmitter {
-            constructor() { super(); this._n = 1; this.targets = 'map:1088x480,panel:1920x720'; this.hostMask = true; this.hostLayers = true; this.texts = false; this.created = []; }
+            effect() { return this._n++; }
+            uniform(ref) { this.emit('layer', ref, 'shown'); }
+            drop() {}
+            constructor() { super(); this._n = 1; this.targets = 'map:1088x480,panel:1920x720'; this.hostLayout = this.renderState = true; this.hostLayers = true; this.texts = false; this.created = []; }
             connect() { this.emit('ready'); }
             close() {}
             image(opts) { const ref = this._n++; this.created.push(Object.assign({ ref }, opts)); return ref; }
@@ -4237,13 +4246,13 @@ function inBox(x, y, box) {
         rGuard.cr.emit('hosting', 'map', { state: 'live' });
         rGuard.render(modelBase, { enabled: true, mapHostMode: 'fullview_dials', nativeMapZoom: '120' }, 1000);
         assert.strictEqual(rGuard.lastSummary.showClusterSpeed, false, 'FullView auto speed MUST stay hidden when CarPlay is not connected (wazeStatus=idle)');
-        assert.strictEqual(fs.readFileSync(zoomFile, 'utf8').trim(), '120', 'nativeMapZoom setting must write atomically to nativeZoomPath');
+        assert(!fs.existsSync(zoomFile), 'stock waze-on-cluster needs no zoom sidecar');
 
         // Once CarPlay stream is actually showing, FullView auto speed enables cleanly
         fs.writeFileSync(wazeFile, JSON.stringify({ state: 'showing', target: 'panel' }));
         rGuard.render(modelBase, { enabled: true, mapHostMode: 'fullview_dials', nativeMapZoom: '100' }, 1600);
         assert.strictEqual(rGuard.lastSummary.showClusterSpeed, true, 'FullView auto speed must show once waze-on-cluster is actively showing');
-        assert.strictEqual(fs.readFileSync(zoomFile, 'utf8').trim(), '100', 'nativeMapZoom update to 1.0x must write 100');
+        assert(!fs.existsSync(zoomFile), 'stock waze-on-cluster needs no zoom sidecar');
 
         // 2. Pure Native mode (0x100) Turn Card & ETA Pill with toggles and position nudges (Item 2)
         rGuard.render(modelBase, {
@@ -5039,11 +5048,14 @@ function inBox(x, y, box) {
         assert(aggOpts && aggOpts.pollMs === 5000, 'ConnectivityAggregator must enable 5000ms pollMs');
         aggHub.stop();
 
-        // 2. Mock ClusterRender with hostMask=1 to test host_anchor & phone call yield/recovery
+        // 2. Mock ClusterRender with hostLayout=1 to test host_anchor & phone call yield/recovery
         const hostCalls = [];
         const unhostCalls = [];
         const created = [];
         class AnchorCR extends EventEmitter {
+            effect() { return this._n++; }
+            uniform(ref) { this.emit('layer', ref, 'shown'); }
+
             constructor() { super(); this._n = 1; }
             connect() {}
             close() {}

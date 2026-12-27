@@ -32,8 +32,7 @@ jobs:
         env:
           REQUIRE_DIST: "1"
         run: |
-          node test/run_tests.js
-          node test/fullview_companion_test.js
+          npm test
 
       - name: Dry-run no-SDK release build & catalog check
         run: |

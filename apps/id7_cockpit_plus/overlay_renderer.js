@@ -25,6 +25,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const fullview = require('./fullview_mask');
 const { ClusterRender, DEFAULT_PATH } = require('./cluster_render_client');
 const { Canvas } = require('./kit/canvas');
 const { renderWidgets } = require('./optional_widgets');
@@ -1069,10 +1070,6 @@ class OverlayRenderer {
         this.confDir = o.confDir || process.env.CLUSTER_RENDER_CONF_DIR || DEFAULT_CONF_DIR;
         this.crStatusPath = o.crStatusPath || process.env.CLUSTER_RENDER_STATUS_PATH || DEFAULT_CR_STATUS;
         this.wazeStatusPath = o.wazeStatusPath || process.env.WAZE_STATUS_PATH || DEFAULT_WAZE_STATUS;
-        this.nativeZoomPath = o.nativeZoomPath || process.env.COCKPIT_NATIVE_ZOOM_PATH ||
-            (fs.existsSync('/dev/shm') ? '/dev/shm/cockpit-native-zoom' : '/tmp/cockpit-native-zoom');
-        this.nativeMapZoomPct = 140;
-        this._writtenNativeZoom = null;
         this.mediaMarqueeActive = false;
         this._marqueeCv = null;
         this.ClusterRenderCtor = o.ClusterRender || ClusterRender;
@@ -1104,7 +1101,6 @@ class OverlayRenderer {
         this._iceChgState = {};
         this._effDisplay = { numAtMs: 0, barFuelL100: null, barEvKmKwh: null, numFuelL100: null, numEvKmKwh: null, mode: '' };
         this._backdropCache = null;
-        this.hostConfigKey = '';
         this.userMapMode = 'fullview_dials';
         this.hostModeActive = 'native';
         this.crHostLayers = false;
@@ -1131,87 +1127,54 @@ class OverlayRenderer {
             (this.hostingState === 'live' || this.mapHostedInto === 'panel');
     }
 
-    _parseMapTargetSize() {
-        const m = /(?:^|,)\s*map\s*:\s*(\d+)x(\d+)/i.exec(String(this.targets || ''));
-        if (m) {
-            const w = parseInt(m[1], 10);
-            const h = parseInt(m[2], 10);
-            if (w >= 64 && h >= 32) return { w, h };
-        }
-        return { w: 1088, h: 480 };
-    }
-
     _fullviewHostRect() {
-        // Crop hosted map vertically to the visible contour band (y=76..616, matching topY=86..112 & botY=598..606)
-        // with 1:1 aspect ratio so VPP/packed upload drops 25% invisible rows and GPU shading drops 19% at zero visual cost.
-        const ms = this._parseMapTargetSize();
-        const dstY = 76;
-        const dstH = 540;
-        const srcY = Math.max(0, Math.min(ms.h - 32, Math.floor((ms.h * dstY) / 720) & ~1));
-        const srcH = Math.max(32, Math.min(ms.h - srcY, Math.floor((ms.h * dstH) / 720) & ~1));
-        return {
-            target: 'map',
-            x: 144,
-            y: dstY,
-            w: 1632,
-            h: dstH,
-            src_x: 0,
-            src_y: srcY,
-            src_w: ms.w,
-            src_h: srcH,
-            shown: 1,
-        };
+        return fullview.host;
     }
 
-    _syncNativeMapZoom(rawVal) {
-        const parsed = Math.round(Number(rawVal));
-        const pct = (isFinite(parsed) && parsed >= 100 && parsed <= 150) ? parsed : 140;
-        this.nativeMapZoomPct = pct;
-        if (this._writtenNativeZoom === pct || !this.nativeZoomPath) return;
-        this._writtenNativeZoom = pct;
-        try {
-            const tmpPath = this.nativeZoomPath + '.tmp';
-            fs.writeFileSync(tmpPath, String(pct) + '\n', 'utf8');
-            try { fs.chmodSync(tmpPath, 0o644); } catch (e) { /* windows / non-posix */ }
-            fs.renameSync(tmpPath, this.nativeZoomPath);
-        } catch (e) { /* non-fatal on read-only / Windows test paths */ }
+    _setMapHosted(shown) {
+        if (Boolean(this._mapRequested) === shown) return;
+        this._mapRequested = shown;
+        if (shown) {
+            this.cr.host('panel', fullview.host);
+        } else {
+            this.hostingState = '';
+            this.mapHostedInto = '';
+            this.cr.unhost('map');
+        }
+    }
+
+    _dropMask() {
+        this._setMapHosted(false);
+        const ref = this._maskRef;
+        this._maskRef = null;
+        this.hostModeActive = 'native';
+        this.bezelMaskMode = 'off';
+        if (ref) this.cr.drop(ref);
     }
 
     _syncMapHost(mode, featherMode, standbyCenter, panelAllowed, customFeatherPx) {
-        const cleanMode = (mode === 'native' || mode === 'off')
-            ? 'native'
-            : ((mode === 'center_panel' || mode === 'center') ? 'center_panel' : 'fullview_dials');
-        this.userMapMode = cleanMode;
-        const canShaderHost = Boolean(panelAllowed) && (!this.ready || this.crHostMask);
-        let effectiveMode = 'native';
-        let maskModeNum = 0;
-        if (canShaderHost && cleanMode === 'fullview_dials') {
-            effectiveMode = 'fullview_dials';
-            maskModeNum = this.crHostMask ? 1 : 0;
-        }
-        this.hostModeActive = effectiveMode;
-
-        const wantsHost = effectiveMode !== 'native';
-        const featherPx = featherMode === 'tight' ? 36
-            : (featherMode === 'wide' ? 84
-                : (featherMode === 'custom' ? clamp(Math.round(Number(customFeatherPx) || 52), 28, 160) : 52));
-        this.mapFeatherPx = featherPx;
-        this.bezelMaskMode = maskModeNum === 1 ? 'dials' : (maskModeNum === 2 ? 'center' : (maskModeNum === 3 ? 'standby' : 'off'));
+        this.userMapMode = mode;
+        const wants = panelAllowed && mode === 'fullview_dials' &&
+            (!this.cr || (this.ready && this.crHostMask));
+        this.hostModeActive = wants ? 'fullview_dials' : 'native';
+        this.bezelMaskMode = wants ? 'dials' : 'off';
+        const feather = featherMode === 'tight' ? 36 : featherMode === 'wide' ? 84 :
+            featherMode === 'custom' ? clamp(Math.round(Number(customFeatherPx) || 52), 28, 160) : 52;
+        const changed = this.mapFeatherPx !== feather;
+        this.mapFeatherPx = feather;
         if (!this.cr) return;
-
-        const key = effectiveMode + '|' + maskModeNum + '|' + featherPx + '|' + (this.crHostMask ? '1' : '0');
-        if (key === this.hostConfigKey) return;
-        this.hostConfigKey = key;
-
-        if (wantsHost) {
-            if (typeof this.cr.host === 'function') {
-                const hostOpts = maskModeNum > 0
-                    ? Object.assign(this._fullviewHostRect(), { mask_mode: maskModeNum, mask_feather: featherPx })
-                    : this._fullviewHostRect();
-                this.cr.host('panel', hostOpts);
-            }
-        } else if (typeof this.cr.unhost === 'function') {
-            this.cr.unhost('map');
+        if (!wants) {
+            this._dropMask();
+            return;
+        }
+        const create = !this._maskRef;
+        if (create) this._maskRef = this.cr.effect(fullview.effect);
+        if (!this._maskRef) {
+            this.crHostMask = false;
+            this.hostModeActive = 'native';
+            this.bezelMaskMode = 'off';
+        } else if (create || changed) {
+            this.cr.uniform(this._maskRef, 'u_feather', [feather]);
         }
     }
 
@@ -1357,13 +1320,12 @@ class OverlayRenderer {
             this.connected = true;
             this.targets = cr.targets || '';
             this.crHostLayers = Boolean(cr.hostLayers);
-            this.crHostMask = Boolean(cr.hostMask);
+            this.crHostMask = Boolean(cr.hostLayers && cr.hostLayout && cr.renderState);
             this.crRenderState = Boolean(cr.renderState);
             this.crTexts = Boolean(cr.texts);
             if (!this.crTexts && this._speedGpu) {
                 this._dropSpeedGpu();
             }
-            this.hostConfigKey = '';
             const keys = Object.keys(this.layers);
             for (let i = 0; i < keys.length; i++) {
                 this.layers[keys[i]].prevBuf = null;
@@ -1375,7 +1337,6 @@ class OverlayRenderer {
             const prev = this.hostingState;
             this.hostingState = (ev && ev.state) ? String(ev.state) : '';
             this.hostingReason = (ev && ev.reason) ? String(ev.reason) : '';
-            this.hostConfigKey = '';
             if (this.hostingState !== prev && typeof this.onHostStateChange === 'function') {
                 try { this.onHostStateChange(); } catch (e) { /* ignore */ }
             }
@@ -1384,7 +1345,6 @@ class OverlayRenderer {
             if (target !== 'map') return;
             const prev = this.mapHostedInto;
             this.mapHostedInto = (ev && ev.into) ? String(ev.into) : '';
-            this.hostConfigKey = '';
             if (this.mapHostedInto !== prev && typeof this.onHostStateChange === 'function') {
                 try { this.onHostStateChange(); } catch (e) { /* ignore */ }
             }
@@ -1399,7 +1359,17 @@ class OverlayRenderer {
                 this.mapSlotLocked = false;
             }
         });
+        // Never queue a host for reconnect before the renderer confirms the mask.
+        cr.on('layer', (ref, state) => {
+            if (!this._maskRef || ref !== this._maskRef) return;
+            this._setMapHosted(state === 'shown');
+            if (state === 'error') {
+                this.crHostMask = false;
+                this._dropMask();
+            }
+        });
         cr.on('disconnected', () => {
+            this._dropMask();
             this.ready = false;
             this.connected = false;
             this.crHostLayers = false;
@@ -1417,6 +1387,10 @@ class OverlayRenderer {
             this.bezelMaskMode = 'off';
         });
         cr.on('refused', (op, ref, reason) => {
+            if (this._maskRef && (ref === this._maskRef || op === 'host')) {
+                this.crHostMask = false;
+                this._dropMask();
+            }
             const msg = op + ' ref=' + ref + ': ' + reason;
             if (this.refused.length < 16) this.refused.push(msg);
             this.log.warn('cluster-render refused ' + msg);
@@ -1443,12 +1417,8 @@ class OverlayRenderer {
         const t = model.telemetry || {};
         const eff = model.efficiency || {};
 
-        // Consistent Cluster Map Display Modes:
-        //   - 'fullview_dials' (default): FullView Map on 0x203 (mask_mode=1) + all outer vitals, nav cards & right BC widget.
-        //   - 'center_panel': Center Small Map kept consistently on 0x203 in both driving (mask_mode=2 with 0 km/h pocket)
-        //     and engine-off (mask_mode=3 symmetric contour without 0 km/h pocket), keeping right BC widget & overlays active.
-        //   - 'native': Pure Stock Mode on 0x100 — completely releases panel 0x203 in both driving and engine-off
-        //     so KOMBI4 displays genuine stock 0x100 map + stock 0x200 right BC card while HUD (0x323) stays active.
+        // FullView hosts the phone stream on panel. Center keeps widgets over
+        // the stock map, while native releases the panel entirely.
         const clusterSlotMode = 'panel_only';
         const isOuterOnlyMode = false;
         const canPanel = this.canUsePanel();
@@ -1502,7 +1472,6 @@ class OverlayRenderer {
         }
         const wantHostMode = (panelAllowed && !isOuterOnlyMode) ? rawMapMode : 'native';
         this._syncMapHost(wantHostMode, s.mapBezelFeather || 'standard', false, panelAllowed && !isOuterOnlyMode, s.mapBezelFeatherCustomPx);
-        this._syncNativeMapZoom(s.nativeMapZoom);
 
         let hudYieldedToNav = false;
         let hudYieldReason = '';
@@ -1557,9 +1526,7 @@ class OverlayRenderer {
         const fullviewMapLive = this.hostModeActive === 'fullview_dials' && (
             !this.cr
                 ? (!wazeStatusPresent || wazeOn)
-                : (wazeStatusPresent
-                    ? (wazeOn && this.hostingState !== 'waiting' && this.hostingState !== 'stopped')
-                    : (this.hostingState === 'live'))
+                : (this._mapRequested && this.hostingState === 'live' && (!wazeStatusPresent || wazeOn))
         );
         const autoSpeedEligible = fullviewMapLive;
         const speedSettingOn = isPureNativeMode ? false
@@ -1815,7 +1782,7 @@ class OverlayRenderer {
             showHud, showHudMain, showOwnHudNav, showHudRoad, showHudHeadway, hudHeadwayMode,
             showHvSocGauge, showCabinTemp,
             showClusterSpeed, showClusterTurnCard, showClusterEtaPill, showNativeMapTurnCard, showNativeMapEtaPill,
-            nativeMapZoomPct: this.nativeMapZoomPct, turnDistMeters,
+            turnDistMeters,
             hostModeActive: this.hostModeActive,
             userMapMode: this.userMapMode,
             isNativeMapMode,
@@ -4235,12 +4202,12 @@ class OverlayRenderer {
 
     close() {
         if (this.cr) {
+            this._dropMask();
             this.cr.close();
             this.cr = null;
         }
         this.connected = false;
         this.ready = false;
-        this.hostConfigKey = '';
         this.userMapMode = 'fullview_dials';
         this.hostModeActive = 'native';
         this.crHostLayers = false;

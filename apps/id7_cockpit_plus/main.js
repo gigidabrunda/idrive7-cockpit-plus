@@ -552,8 +552,8 @@ mgu.run({
                         ? (tr('Action Needed: Stale cluster-render.local.conf') + ' (' + renderer.slotStatus.sceneId + ')')
                         : (tr('Action Needed: Revert cluster-render.local.conf') + ' (' + renderer.slotStatus.panelSlot + ')'),
                     isScene
-                        ? tr('panel_scene_id 0x010004f0 conflicts with map; reinstall cockpit-fullview or set 0x010004f8')
-                        : tr('Slot 0x202 hides Power Gauge; reinstall cockpit-fullview to restore 0x203')
+                        ? tr('panel_scene_id 0x010004f0 conflicts with map; set panel_scene_id to 0x010004f8')
+                        : tr('Slot 0x202 hides Power Gauge; restore panel_slot to 0x203')
                 );
                 return;
             }
