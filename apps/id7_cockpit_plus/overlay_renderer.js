@@ -276,10 +276,9 @@ const MAP_RIGHT_RECT = { x: 680, y: 374, w: 228, h: 74 };
 const MAP_TURN_CARD_BASE = { x: 354, y: 12, w: 380, h: 90 };
 const MAP_ETA_PILL_BASE = { x: 364, y: 422, w: 360, h: 44 };
 
-const HOST_ANCHOR_RECT = { x: 958, y: 340, w: 2, h: 2 };
 const CLUSTER_LAYER_NAMES = ['below_speed', 'gear_d', 'brake_rail', 'corner_left', 'corner_right'];
 const PANEL_ALL_LAYERS = [
-    'host_anchor', 'below_speed', 'gear_d', 'gear_badge', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right',
+    'below_speed', 'gear_d', 'gear_badge', 'cabin_temp', 'brake_rail', 'corner_left', 'corner_right',
     'hv_soc_gauge', 'right_widget', 'speed', 'guidance_turn_card', 'eta_pill',
 ];
 const MAP_LAYER_NAMES = ['map_speed', 'map_left', 'map_right'];
@@ -1061,6 +1060,10 @@ function formatLeadHeadwayParts(lead, units, mode) {
     return { primaryStr, primaryCol, secDistStr, deltaStr, deltaCol, distStr };
 }
 
+function supportsFullView(cr) {
+    return Boolean(cr.hostLayers && cr.hostLayout && cr.renderState);
+}
+
 class OverlayRenderer {
     constructor(opts) {
         const o = opts || {};
@@ -1076,13 +1079,16 @@ class OverlayRenderer {
         this.layoutStore = new LayoutStore(o.layoutPath);
         this.isBench = Boolean(o.allowPanel || process.env.COCKPIT_PLUS_BENCH === '1' || process.env.CLUSTER_METRICS_BENCH === '1');
         this.cr = null;
+        this.mapCr = null;
+        this._maskRef = null;
+        this._mapRequested = false;
         this.connected = false;
         this.ready = false;
         this.targets = '';
         this.layers = {}; // name -> { ref, target, rect, cv, prevBuf, visible }
         this.refused = [];
         this.wazeShowing = false;
-        this.lastWazeCheck = 0;
+        this.lastWazeCheck = -Infinity;
         this.lastCrStatusCheck = 0;
         this.slotStatus = inspectClusterSlotConfig(this.confDir);
         this.bytesSent = 0;
@@ -1123,41 +1129,107 @@ class OverlayRenderer {
     }
 
     isMapHostedLive() {
-        return (this.hostModeActive === 'fullview_dials' || this.hostModeActive === 'center_masked' || this.hostModeActive === 'standby_center') &&
-            (this.hostingState === 'live' || this.mapHostedInto === 'panel');
+        return this._mapRequested && this.hostingState === 'live';
     }
 
-    _fullviewHostRect() {
-        return fullview.host;
+    _updateMask() {
+        const live = this.isMapHostedLive();
+        this.bezelMaskMode = live ? 'dials' : 'off';
+        if (this._maskRef) this.mapCr.uniform(this._maskRef, 'u_feather', [live ? this.mapFeatherPx : 0]);
     }
 
-    _setMapHosted(shown) {
-        if (Boolean(this._mapRequested) === shown) return;
-        this._mapRequested = shown;
-        if (shown) {
-            this.cr.host('panel', fullview.host);
-        } else {
-            this.hostingState = '';
-            this.mapHostedInto = '';
-            this.cr.unhost('map');
-        }
+    _clearHosting() {
+        this._mapRequested = false;
+        this.hostingState = '';
+        this.hostingReason = '';
+        this.lastWazeCheck = -Infinity;
+        this._hideAutoSpeed();
+    }
+
+    _hideAutoSpeed() {
+        const ctx = this._lastSpeedCtx;
+        if (!ctx || !ctx.auto || !ctx.show) return;
+        ctx.show = false;
+        this._setVisible('speed', false);
+        this._setSpeedGpuVisible(false);
     }
 
     _dropMask() {
-        this._setMapHosted(false);
-        const ref = this._maskRef;
+        const cr = this.mapCr;
+        this.mapCr = null;
+        if (cr) {
+            if (this._mapRequested) cr.unhost('map');
+            if (this._maskRef) cr.drop(this._maskRef);
+            cr.close();
+            this._clearHosting();
+        }
         this._maskRef = null;
         this.hostModeActive = 'native';
         this.bezelMaskMode = 'off';
-        if (ref) this.cr.drop(ref);
     }
 
-    _syncMapHost(mode, featherMode, standbyCenter, panelAllowed, customFeatherPx) {
+    _openMapHost() {
+        // Upstream ranks hosts by their highest layer, then stacks video below
+        // their lowest, but above competing hosts. With one layer on this
+        // connection the two bounds coincide, regardless of widget z-order.
+        const cr = new this.ClusterRenderCtor('id7_cockpit_plus', this.socketPath);
+        this.mapCr = cr;
+        const fail = reason => {
+            if (this.mapCr !== cr) return;
+            this.crHostMask = false;
+            this._dropMask();
+            this._recordRefusal('FullView: ' + reason);
+        };
+        cr.on('ready', () => {
+            if (this.mapCr !== cr) return;
+            if (!supportsFullView(cr)) return fail('missing renderer capabilities');
+            this._maskRef = cr.effect(fullview.effect);
+            if (!this._maskRef) return fail('cannot create mask');
+            this._updateMask();
+        });
+        cr.on('layer', (ref, state, reason) => {
+            if (this.mapCr !== cr || !this._maskRef || ref !== this._maskRef) return;
+            if (state === 'error') return fail(reason || 'mask error');
+            if (state === 'shown') {
+                if (this._mapRequested) return;
+                this._mapRequested = true;
+                if (cr.host('panel', fullview.host) === false) fail('host rejected');
+            } else if (this._mapRequested) {
+                this._clearHosting();
+                cr.unhost('map');
+                this._updateMask();
+            }
+        });
+        cr.on('hosting', (target, ev) => {
+            if (this.mapCr !== cr || !this._mapRequested || target !== 'map') return;
+            const prev = this.hostingState;
+            this.hostingState = String(ev && ev.state || '');
+            this.hostingReason = String(ev && ev.reason || '');
+            if (this.hostingState === prev) return;
+            this.lastWazeCheck = -Infinity;
+            this._updateMask();
+            if (!this.isMapHostedLive()) this._hideAutoSpeed();
+            if (typeof this.onHostStateChange === 'function') this.onHostStateChange();
+        });
+        cr.on('refused', (op, ref, reason) => fail(op + ' ref=' + ref + ': ' + reason));
+        cr.on('disconnected', () => {
+            // Never replay a host before the new renderer confirms the mask.
+            if (this.mapCr === cr) this._dropMask();
+        });
+        cr.connect();
+    }
+
+    _recordRefusal(msg) {
+        if (this.refused.length < 16) this.refused.push(msg);
+        this.log.warn('cluster-render refused ' + msg);
+    }
+
+    _syncMapHost(mode, featherMode, panelAllowed, customFeatherPx) {
         this.userMapMode = mode;
         const wants = panelAllowed && mode === 'fullview_dials' &&
             (!this.cr || (this.ready && this.crHostMask));
         this.hostModeActive = wants ? 'fullview_dials' : 'native';
-        this.bezelMaskMode = wants ? 'dials' : 'off';
+        if (!this.cr) this.bezelMaskMode = wants ? 'dials' : 'off';
         const feather = featherMode === 'tight' ? 36 : featherMode === 'wide' ? 84 :
             featherMode === 'custom' ? clamp(Math.round(Number(customFeatherPx) || 52), 28, 160) : 52;
         const changed = this.mapFeatherPx !== feather;
@@ -1167,15 +1239,8 @@ class OverlayRenderer {
             this._dropMask();
             return;
         }
-        const create = !this._maskRef;
-        if (create) this._maskRef = this.cr.effect(fullview.effect);
-        if (!this._maskRef) {
-            this.crHostMask = false;
-            this.hostModeActive = 'native';
-            this.bezelMaskMode = 'off';
-        } else if (create || changed) {
-            this.cr.uniform(this._maskRef, 'u_feather', [feather]);
-        }
+        if (!this.mapCr) this._openMapHost();
+        else if (changed && this.isMapHostedLive()) this._updateMask();
     }
 
     canUsePanel() {
@@ -1193,7 +1258,7 @@ class OverlayRenderer {
     }
 
     layerCount() {
-        return Object.keys(this.layers).length;
+        return Object.keys(this.layers).length + (this._maskRef ? 1 : 0);
     }
 
     _readWazeStatus(nowMs) {
@@ -1204,6 +1269,7 @@ class OverlayRenderer {
             this.wazeStatus = st && typeof st === 'object' ? {
                 state: String(st.state || ''),
                 target: String(st.target || ''),
+                hosted: st.hosted === 1 || st.hosted === true,
                 reason: st.reason ? String(st.reason) : '',
                 error: st.error ? String(st.error) : '',
             } : null;
@@ -1320,7 +1386,7 @@ class OverlayRenderer {
             this.connected = true;
             this.targets = cr.targets || '';
             this.crHostLayers = Boolean(cr.hostLayers);
-            this.crHostMask = Boolean(cr.hostLayers && cr.hostLayout && cr.renderState);
+            this.crHostMask = supportsFullView(cr);
             this.crRenderState = Boolean(cr.renderState);
             this.crTexts = Boolean(cr.texts);
             if (!this.crTexts && this._speedGpu) {
@@ -1331,15 +1397,6 @@ class OverlayRenderer {
                 this.layers[keys[i]].prevBuf = null;
             }
             this.log.info('cluster-render ready (panelSlot=' + this.slotStatus.panelSlot + ', canPanel=' + this.canUsePanel() + ', hostLayers=' + this.crHostLayers + ', hostMask=' + this.crHostMask + ', texts=' + this.crTexts + ')');
-        });
-        cr.on('hosting', (target, ev) => {
-            if (target !== 'map') return;
-            const prev = this.hostingState;
-            this.hostingState = (ev && ev.state) ? String(ev.state) : '';
-            this.hostingReason = (ev && ev.reason) ? String(ev.reason) : '';
-            if (this.hostingState !== prev && typeof this.onHostStateChange === 'function') {
-                try { this.onHostStateChange(); } catch (e) { /* ignore */ }
-            }
         });
         cr.on('host', (target, ev) => {
             if (target !== 'map') return;
@@ -1357,15 +1414,6 @@ class OverlayRenderer {
                 this.mapSlotLocked = true;
             } else if (this.mapTargetState === 'shown' || this.mapTargetState === 'parked') {
                 this.mapSlotLocked = false;
-            }
-        });
-        // Never queue a host for reconnect before the renderer confirms the mask.
-        cr.on('layer', (ref, state) => {
-            if (!this._maskRef || ref !== this._maskRef) return;
-            this._setMapHosted(state === 'shown');
-            if (state === 'error') {
-                this.crHostMask = false;
-                this._dropMask();
             }
         });
         cr.on('disconnected', () => {
@@ -1386,15 +1434,7 @@ class OverlayRenderer {
             this.standbyRescue = false;
             this.bezelMaskMode = 'off';
         });
-        cr.on('refused', (op, ref, reason) => {
-            if (this._maskRef && (ref === this._maskRef || op === 'host')) {
-                this.crHostMask = false;
-                this._dropMask();
-            }
-            const msg = op + ' ref=' + ref + ': ' + reason;
-            if (this.refused.length < 16) this.refused.push(msg);
-            this.log.warn('cluster-render refused ' + msg);
-        });
+        cr.on('refused', (op, ref, reason) => this._recordRefusal(op + ' ref=' + ref + ': ' + reason));
         cr.connect();
     }
 
@@ -1471,7 +1511,7 @@ class OverlayRenderer {
             showMapOverlay = !canPanel && s.fallbackMapBar !== false && wazeOn && !phoneCallYield;
         }
         const wantHostMode = (panelAllowed && !isOuterOnlyMode) ? rawMapMode : 'native';
-        this._syncMapHost(wantHostMode, s.mapBezelFeather || 'standard', false, panelAllowed && !isOuterOnlyMode, s.mapBezelFeatherCustomPx);
+        this._syncMapHost(wantHostMode, s.mapBezelFeather || 'standard', panelAllowed && !isOuterOnlyMode, s.mapBezelFeatherCustomPx);
 
         let hudYieldedToNav = false;
         let hudYieldReason = '';
@@ -1522,13 +1562,9 @@ class OverlayRenderer {
         const hvSocGaugeEnabled = !safeMinimal && s.hvSocGauge !== false;
         const cabinTempEnabled = !safeMinimal && s.cabinTempDisplay !== false;
         const speedMode = s.clusterSpeedOverlay;
-        const wazeStatusPresent = Boolean(this.wazeStatus);
-        const fullviewMapLive = this.hostModeActive === 'fullview_dials' && (
-            !this.cr
-                ? (!wazeStatusPresent || wazeOn)
-                : (this._mapRequested && this.hostingState === 'live' && (!wazeStatusPresent || wazeOn))
-        );
-        const autoSpeedEligible = fullviewMapLive;
+        // A live host only grants placement. The producer confirms the video.
+        const autoSpeedEligible = this.isMapHostedLive() && wazeOn &&
+            this.wazeStatus.target === 'panel' && this.wazeStatus.hosted;
         const speedSettingOn = isPureNativeMode ? false
             : ((speedMode === false || speedMode === 'off') ? false
                 : ((speedMode === true || speedMode === 'on') ? true : autoSpeedEligible));
@@ -1793,6 +1829,7 @@ class OverlayRenderer {
             standbyRescue: this.standbyRescue,
             crHostLayers: this.crHostLayers,
             crHostMask: this.crHostMask,
+            fullviewUnsupported: wantHostMode === 'fullview_dials' && this.ready && !supportsFullView(this.cr),
             crRenderState: this.crRenderState,
             bezelMaskMode: this.bezelMaskMode,
             clusterProfile: rawClusterProfile,
@@ -1812,21 +1849,6 @@ class OverlayRenderer {
 
         // 1. CLUSTER PANEL LAYERS (slot 0x203)
         if (panelAllowed) {
-            // 1.0 Transparent 2x2 anchor inside _fullviewHostRect() so cluster-render keeps
-            // FullView map hosting eligible even when all widgets and alerts are turned off.
-            if (this.hostModeActive === 'fullview_dials') {
-                const lHa = this._ensureOrLocal('host_anchor', Object.assign({
-                    target: 'panel', klass: 'overlay', visible: true, z: 1, contend: false,
-                }, HOST_ANCHOR_RECT));
-                if (!lHa.prevBuf) {
-                    lHa.cv.clear(COL.clear);
-                }
-                this._setVisible('host_anchor', true);
-                this._upload('host_anchor');
-            } else {
-                this._setVisible('host_anchor', false);
-            }
-
             // 1a. Zone 1: Below Speed Indicator (392..606, 445..529; clear gap under speed & above traffic light sign)
             if (showBelowSpeed) {
                 const bsRect = resolveWidgetRect(layoutState, 'below_speed', BELOW_SPEED_BASE, cx, cy, {
@@ -1897,6 +1919,7 @@ class OverlayRenderer {
                     this._upload('speed');
                 }
                 this._lastSpeedCtx = {
+                    auto: speedMode !== true && speedMode !== 'on',
                     show: true,
                     spRect,
                     showUnit: showSpdUnit,
@@ -4225,6 +4248,8 @@ class OverlayRenderer {
         this._standbyRescueActive = false;
         this.standbyRescue = false;
         this.wazeStatus = null;
+        this.wazeShowing = false;
+        this.lastWazeCheck = -Infinity;
         this.bezelMaskMode = 'off';
         this.lastHudNavKey = '';
         this.lastHudRoadKey = '';

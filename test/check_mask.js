@@ -32,6 +32,17 @@ function sample(x,y) {
     if (rgba[0] !== rgba[3]) throw Error('RGB/alpha mismatch');
     return rgba[3];
 }
+// A waiting host leaves every channel intact, including translucent pixels.
+gl.clearColor(0.25,0.5,0.75,0.8);
+gl.clear(gl.COLOR_BUFFER_BIT);
+const before = new Uint8Array(4), after = new Uint8Array(4);
+gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,before);
+gl.uniform1f(gl.getUniformLocation(p,'u_feather'),0);
+gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+for (const [x,y] of [[0,0],[816,360],[25,360]]) {
+    gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,after);
+    if (before.some((c,i) => after[i] !== c)) throw Error('inactive mask changed destination');
+}
 let last=256;
 for(const f of [28,36,52,84,160]){
     gl.clearColor(1,0.5,0,1);

@@ -22,10 +22,11 @@ These additions have only been tested in software. The light indicator can miss 
 ### Key Features
 
 - **Three Streamlined Map Modes** (single unified selector, no redundant slot toggle):
-  1. **FullView Map** requests `id7_cockpit_plus/fullview` at 1632×720, offset 144,0 on panel 0x203. A non-exclusive overlay at z = -1000 multiplies underlying RGBA by the KOMBI4 aperture, beneath the widgets. The renderer must advertise host layers, host layouts and custom blending, then report the effect shown before the app hosts the map. The 28–160 px fade uses fixed geometry because the effect cannot read the video's brightness. It affects lower layers in the same rectangle. Check for unintended clipping with other panel apps disabled first.
+  1. **FullView Map** requests `id7_cockpit_plus/fullview` at 1632×720, offset 144,0 on panel 0x203. The map host uses a separate cluster-render connection with one non-exclusive overlay at z = -1000. Its mask is the only layer that determines which app hosts the map. Widgets use the main connection. The renderer must advertise host layers, host layouts and custom blending, then report the effect shown before the app requests the map. If another host wins, the mask leaves the panel unchanged. A renderer missing these capabilities triggers a warning on the main screen and the map stays in its native slot. The 28–160 px fade uses fixed geometry because the effect cannot read the video's brightness. It affects lower layers in the same rectangle. Check for unintended clipping with other panel apps disabled first.
   2. **`Center Small Map (center_panel)`**: Unhosts the map cleanly to BMW's native `0x100` trapezoid slot with the native OEM digital speed readout while keeping **Cockpit+'s self-drawn right BC cards, top turn card, bottom ETA pill, and outer vitals** active on `0x203`.
   3. **`Pure Stock Map (native)`**: Releases `panel 0x203` completely for genuine stock `0x100` map and stock `0x200` BC card, while HUD (`0x323`) remains active.
 - **GPU-Accelerated Speedometer**:
+  - **Auto** requires a live FullView host and Maps on cluster reporting `showing` on `panel` with `hosted: 1`. Missing or invalid status keeps automatic speed hidden. **Always show** remains available outside Pure Stock.
   - Uses `cluster-render`'s native GPU text layer (4-byte aligned R8 glyph atlas) + event-driven `statusCarSpeed2` updates for crisp, low-latency speed readouts.
   - Configurable **Sport Italic / Sport Bold / OEM** fonts, **4 size scales**, and optional **speed display offset compensation** (OEM curve or manual ±km/h).
 - **Rock-Solid Right-Wing BC Widget**:
@@ -56,7 +57,9 @@ Remove the experimental Cockpit+ app and the Maps on cluster app, then waze-on-c
 npm run build:stub
 REQUIRE_DIST=1 npm test
 node release/build_catalog.js
-# Optional integration checks with upstream checkouts
+node test/store_branch.js
+# Set IDRIVE_APPS to the idrive-apps checkout at the revision linked above.
+node test/upstream_contract.js "$IDRIVE_APPS"
 make -C "$IDRIVE_APPS/native/cluster-render" build/host/host_service
 node test/upstream_host.js "$IDRIVE_APPS/native/cluster-render/build/host/host_service"
 node test/check_mask.js > dist/check-mask.html

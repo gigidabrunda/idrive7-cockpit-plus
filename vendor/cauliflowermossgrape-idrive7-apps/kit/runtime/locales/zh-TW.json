@@ -325,6 +325,8 @@
   "Action Needed: Stale cluster-render.local.conf": "需要處理：偵測到舊版 cluster-render.local.conf",
   "Action Needed: Revert cluster-render.local.conf": "需要處理：請恢復 cluster-render.local.conf",
   "panel_scene_id 0x010004f0 conflicts with map; set panel_scene_id to 0x010004f8": "panel_scene_id 0x010004f0 與地圖衝突，請改為 0x010004f8",
+  "FullView unavailable on this renderer": "目前的渲染器不支援 FullView",
+  "Install cluster-render and Maps on cluster from robertnisipeanu/idrive-apps": "請從 robertnisipeanu/idrive-apps 安裝 cluster-render 和 Maps on cluster",
   "Slot 0x202 hides Power Gauge; restore panel_slot to 0x203": "槽位 0x202 會遮擋功率表，請恢復 0x203",
   "Fine-tune units & oil threshold...": "單項單位與暖機閾值微調...",
   "Units & Thresholds": "單位與溫度閾值",

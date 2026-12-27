@@ -1,6 +1,7 @@
 'use strict';
 
-// The host video stacks immediately under our lowest overlapping panel layer.
+// This effect is the host connection's only layer. Until it owns the map,
+// zero feather leaves every destination channel unchanged.
 // Multiply destination RGBA by the calibrated KOMBI4 aperture, before widgets.
 // An effect cannot sample another client's video, so use a fixed day/night
 // contour instead of the former per-pixel luminance boost.
@@ -15,6 +16,10 @@ float smoothMax(float a, float b) {
 }
 
 void main() {
+    if (u_feather <= 0.0) {
+        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
     float ax = abs(v_uv.x - 0.5) * 1632.0;
     float wy = v_uv.y * 720.0;
     float f = clamp(u_feather, 28.0, 160.0);

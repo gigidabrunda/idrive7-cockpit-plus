@@ -42,11 +42,11 @@ function testAppRequiresAndSchema2Catalog() {
   assert.ok(mguStoreMeta.apps && mguStoreMeta.apps.id7_cockpit_plus);
 }
 
-function testOverlayRendererFullviewMapHost() {
+function fullviewHarness() {
   const builtJsDir = path.join(ROOT, 'dist', 'id7_cockpit_plus', 'source', 'javascript');
   assert.ok(fs.existsSync(path.join(builtJsDir, 'overlay_renderer.js')), 'run build.py --stub-sdk before fullview_test.js');
   const { OverlayRenderer } = require(path.join(builtJsDir, 'overlay_renderer.js'));
-  const { resolveUnits, decodeCarUnits } = require(path.join(builtJsDir, 'units.js'));
+  const { resolveUnits } = require(path.join(builtJsDir, 'units.js'));
 
   const calls = { hosts: [], unhosts: [], effects: [], sets: [], uniforms: [] };
   class StubCR extends EventEmitter {
@@ -63,19 +63,95 @@ function testOverlayRendererFullviewMapHost() {
     unhost(target) { calls.unhosts.push(target); }
   }
 
-  const r = new OverlayRenderer({ ClusterRender: StubCR, allowPanel: true });
+  const tmp = mkTempDir();
+  const wazeStatusPath = path.join(tmp, 'status.json');
+  const r = new OverlayRenderer({ ClusterRender: StubCR, allowPanel: true, wazeStatusPath });
   r.connect();
   const units = resolveUnits({ unitSystem: 'metric' }, {});
   const profile = { kind: 'ice', isPhev: false, isCold: false };
   const model = { units, profile, telemetry: { speedKmh: 62, gear: 3 }, efficiency: {} };
 
+  function close() {
+    r.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return { r, calls, model, wazeStatusPath, close };
+}
+
+function testFullViewOwnershipAndSpeed() {
+  const { r, calls, model, wazeStatusPath, close } = fullviewHarness();
+  const currentFeather = () => calls.uniforms[calls.uniforms.length - 1].values[0];
+  let now = 1000;
+  const draw = (settings = {}) => {
+    r.render(model, settings, now += 600);
+    return r.lastSummary.showClusterSpeed;
+  };
+  try {
+    assert.strictEqual(draw(), false);
+    const owner = r.mapCr;
+    assert.strictEqual(currentFeather(), 0);
+    owner.emit('layer', r._maskRef, 'shown');
+    owner.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(draw(), false, 'no producer status');
+    assert.strictEqual(draw({ clusterSpeedOverlay: 'on' }), true);
+    for (const status of [
+      '{', null, { state: 'showing', target: 'map', hosted: 1 },
+      { state: 'showing', target: 'panel' }, { state: 'showing', target: 'panel', hosted: 0 },
+      { state: 'showing', target: 'panel', hosted: '0' },
+      { state: 'idle', target: 'panel', hosted: 1 }, { state: 'frozen', target: 'panel', hosted: 1 }
+    ]) {
+      fs.writeFileSync(wazeStatusPath, typeof status === 'string' ? status : JSON.stringify(status));
+      assert.strictEqual(draw(), false, JSON.stringify(status));
+    }
+    fs.writeFileSync(wazeStatusPath, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
+    assert.strictEqual(draw(), true);
+    fs.unlinkSync(wazeStatusPath);
+    assert.strictEqual(draw(), false, 'producer disappeared');
+    fs.writeFileSync(wazeStatusPath, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
+    assert.strictEqual(draw(), true);
+
+    owner.emit('hosting', 'map', { state: 'waiting', reason: 'another host' });
+    r.cr.emit('host', 'map', { into: 'panel' }); // broadcast can refer to another app
+    assert.strictEqual(currentFeather(), 0);
+    assert.strictEqual(r.layers.speed.visible, false);
+    assert.strictEqual(r.renderSpeedFast(70, model.units, {}), false);
+    assert.strictEqual(draw({ mapBezelFeather: 'wide' }), false);
+    assert.strictEqual(currentFeather(), 0);
+    assert.strictEqual(calls.hosts.length, 1);
+    owner.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(currentFeather(), 84);
+    assert.strictEqual(draw(), true);
+    owner.emit('layer', r._maskRef, 'suspended');
+    owner.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(currentFeather(), 0);
+    assert.strictEqual(draw(), false);
+    owner.emit('layer', r._maskRef, 'shown');
+    assert.strictEqual(calls.hosts.length, 2);
+    owner.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(draw(), true);
+    owner.emit('disconnected');
+    assert.strictEqual(draw(), false);
+    assert.notStrictEqual(owner, r.mapCr);
+    owner.emit('layer', r._maskRef, 'shown');
+    owner.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(draw(), false, 'ignore late events even when ref numbers repeat');
+    assert.strictEqual(calls.hosts.length, 2);
+  } finally {
+    close();
+  }
+}
+
+function testOverlayRendererFullviewMapHost() {
+  const { r, calls, model, wazeStatusPath, close } = fullviewHarness();
+  const { resolveUnits, decodeCarUnits } = require('../dist/id7_cockpit_plus/source/javascript/units');
+  fs.writeFileSync(wazeStatusPath, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
   // 1a. Cold-boot guard: before hosting state reports 'live', auto redrawn speed stays hidden so OEM speed is not covered
   r.render(model, { enabled: true, clusterSlotMode: 'panel_only', mapHostMode: 'fullview_dials' }, 960);
   assert.strictEqual(r.lastSummary.showClusterSpeed, false, 'cold-boot guard must suppress auto speed before map hosting is live');
 
   assert.strictEqual(calls.hosts.length, 0);
-  r.cr.emit('layer', calls.effects[0].ref, 'shown');
-  r.cr.emit('hosting', 'map', { state: 'live' });
+  r.mapCr.emit('layer', calls.effects[0].ref, 'shown');
+  r.mapCr.emit('hosting', 'map', { state: 'live' });
   r.render(model, { enabled: true, clusterSlotMode: 'panel_only', mapHostMode: 'fullview_dials' }, 1000);
   assert.ok(calls.hosts.length >= 1);
   const lastHost = calls.hosts[calls.hosts.length - 1];
@@ -110,7 +186,7 @@ function testOverlayRendererFullviewMapHost() {
   assert.notStrictEqual(r.lastSummary.rightWidgetPage, 'off', 'center_panel keeps Cockpit+ BC right_widget active');
 
   // 3b. Engine-off in center_panel stays cleanly in native 0x100 + 0x203 right_widget (zero shader standby jump)
-  const parkedCenterModel = { units, profile, telemetry: { speedKmh: 0, rpm: 0, stage: null, navRouteActive: true }, efficiency: {} };
+  const parkedCenterModel = { units: model.units, profile: model.profile, telemetry: { speedKmh: 0, rpm: 0, stage: null, navRouteActive: true }, efficiency: {} };
   r.render(parkedCenterModel, { enabled: true, mapHostMode: 'center_panel' }, 1130);
   assert.strictEqual(r.lastSummary.panelAllowed, true);
   assert.strictEqual(r.lastSummary.hostModeActive, 'native');
@@ -149,7 +225,7 @@ function testOverlayRendererFullviewMapHost() {
   const resolvedPartial = resolveUnits({ unitSystem: 'auto' }, partialMetric);
   assert.strictEqual(resolvedPartial.speedUnit, 'kmh');
   assert.strictEqual(resolvedPartial.distUnit, 'km');
-  r.close();
+  close();
 }
 
 function testClusterWidgetPlateToggles() {
@@ -349,6 +425,7 @@ function main() {
   const tests = [
     testAppRequiresAndSchema2Catalog,
     testOverlayRendererFullviewMapHost,
+    testFullViewOwnershipAndSpeed,
     testClusterWidgetPlateToggles,
     testSimplifiedChineseLocaleAndPackage
   ];

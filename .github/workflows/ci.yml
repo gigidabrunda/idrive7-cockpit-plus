@@ -3,6 +3,8 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
+  push:
+    branches: [experiment/upstream-fullview]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -38,3 +40,27 @@ jobs:
         run: |
           rm -rf dist/
           node release/build_catalog.js --repo "${{ github.repository }}" --dry-run
+
+      - name: Check MGU Store branch packaging
+        run: node test/store_branch.js
+
+      - name: Checkout official idrive-apps components
+        uses: actions/checkout@v4
+        with:
+          repository: robertnisipeanu/idrive-apps
+          ref: fde3b8c19a9be1e347c74876f7919c2b3504c736
+          path: .upstream
+          persist-credentials: false
+
+      - name: Verify packaged client, layout and multi-host behavior
+        run: |
+          node test/upstream_contract.js .upstream
+          make -j2 -C .upstream/native/cluster-render build/host/host_service
+          node test/upstream_host.js .upstream/native/cluster-render/build/host/host_service
+
+      - name: Verify WebGL mask and inactive blending
+        run: |
+          node test/check_mask.js > dist/check-mask.html
+          google-chrome --headless --use-angle=swiftshader --enable-unsafe-swiftshader \
+            --dump-dom "file://$PWD/dist/check-mask.html" > dist/mask-result.html
+          grep -F '<pre>PASS FullView mask</pre>' dist/mask-result.html

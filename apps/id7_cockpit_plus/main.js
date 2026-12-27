@@ -558,6 +558,12 @@ mgu.run({
                 return;
             }
 
+            if (sum.fullviewUnsupported) {
+                setTwoRow('STATUS_SUMMARY', tr('FullView unavailable on this renderer'),
+                    tr('Install cluster-render and Maps on cluster from robertnisipeanu/idrive-apps'));
+                return;
+            }
+
             const clusterNote = (sum.showMapOverlay || sum.nativePanelReleased) ? ('  |  ' + tr('Map 0x100 (BC OK)'))
                 : (sum.isCharging ? ('  |  ' + tr('Charging (auto)'))
                     : (sum.hudYieldedToNav ? ('  |  ' + tr('HUD yielded') + ' (' + (sum.hudYieldReason || 'mini-map') + ')')

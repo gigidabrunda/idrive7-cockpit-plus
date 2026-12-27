@@ -868,6 +868,15 @@ function inBox(x, y, box) {
             assert(cellsUpdated.STATUS_SUMMARY, 'STATUS_SUMMARY native row must populate on MAIN');
             assert(cellsUpdated.TAB_GENERAL && cellsUpdated.TAB_CLUSTER && cellsUpdated.TAB_HUD, 'MAIN 3 setting category tabs must populate');
 
+            const runtime = hu.ctx.background;
+            runtime.renderer.cr.emit('ready'); // no host_layout advertised
+            runtime.tick(Date.now(), true);
+            assert.match(cellsUpdated.STATUS_SUMMARY.Text1stRow, /FullView unavailable/);
+            assert.match(cellsUpdated.STATUS_SUMMARY.Text2ndRow, /robertnisipeanu\/idrive-apps/);
+            runtime.renderer.cr.emit('disconnected');
+            runtime.tick(Date.now(), true);
+            assert.doesNotMatch(cellsUpdated.STATUS_SUMMARY.Text1stRow, /FullView unavailable/);
+
             // Navigate across General, Cluster, and HUD screens and exercise switches/checkboxes/dropdowns
             hu.ui.comp('TAB_GENERAL').emit('action', {});
             await wait(20);
@@ -3453,7 +3462,7 @@ function inBox(x, y, box) {
         const confDir = path.join(tmpDir, 'conf');
         fs.mkdirSync(confDir);
         const wazeFile = path.join(tmpDir, 'waze-status.json');
-        fs.writeFileSync(wazeFile, JSON.stringify({ state: 'showing', target: 'map' }));
+        fs.writeFileSync(wazeFile, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
 
         function makeMockCR(helloCaps) {
             const ops = [];
@@ -3544,13 +3553,18 @@ function inBox(x, y, box) {
         assert.deepStrictEqual([mask.blend_src, mask.blend_dst, mask.blend_src_alpha, mask.blend_dst_alpha],
             ['zero', 'src_alpha', 'zero', 'src_alpha']);
         assert(!env1.ops.some(o => o.op === 'host'));
-        r1.cr.emit('layer', mask.ref, 'shown');
+        const firstHost = r1.mapCr;
+        assert.notStrictEqual(firstHost, r1.cr);
+        assert.strictEqual(firstHost.layers.size, 1, 'only the mask may decide map hosting order');
+        assert.strictEqual(firstHost.layers.get(mask.ref).kind, 'effect');
+        assert.strictEqual(r1.bezelMaskMode, 'off');
+        firstHost.emit('layer', mask.ref, 'shown');
         await wait(50);
         const host = env1.ops.find(o => o.op === 'host');
         assert.deepStrictEqual([host.into, host.x, host.y, host.w, host.h, host.layout],
             ['panel', 144, 0, 1632, 720, 'id7_cockpit_plus/fullview']);
         assert(!('mask_mode' in host));
-        assert.strictEqual(r1.lastSummary.bezelMaskMode, 'dials');
+        assert.strictEqual(r1.bezelMaskMode, 'dials');
         for (const [mode, px] of [['standard', 52], ['tight', 36], ['wide', 84], ['custom', 44]]) {
             r1.render(model, { enabled: true, mapHostMode: 'fullview', mapBezelFeather: mode, mapBezelFeatherCustomPx: 44 }, 2000);
             await wait(40);
@@ -3558,6 +3572,8 @@ function inBox(x, y, box) {
             assert.strictEqual(uniform.name, 'u_feather');
             assert.strictEqual(Number(uniform.v), px);
             assert.strictEqual(r1.lastSummary.showClusterSpeed, true);
+            assert.strictEqual(firstHost.layers.size, 1);
+            assert.strictEqual(r1.cr.layerHosts.size, 0);
         }
         assert.strictEqual(env1.ops.filter(o => o.op === 'host').length, 1);
 
@@ -3634,28 +3650,35 @@ function inBox(x, y, box) {
 
         // Failed mask setup and stale callbacks must never expose an unmasked host.
         r1.render(model, { enabled: true, mapHostMode: 'fullview_dials' }, 4000);
+        await wait(40);
+        const nextHost = r1.mapCr;
         const pending = r1._maskRef;
-        assert(pending && pending !== mask.ref);
-        r1.cr.emit('layer', mask.ref, 'shown');
-        assert.strictEqual(r1.cr.layerHosts.size, 0);
-        r1.cr.emit('layer', pending, 'shown');
-        assert.strictEqual(r1.cr.layerHosts.size, 1);
+        assert(pending && nextHost !== firstHost);
+        firstHost.emit('layer', mask.ref, 'shown');
+        assert.strictEqual(nextHost.layerHosts.size, 0);
+        nextHost.emit('layer', pending, 'shown');
+        assert.strictEqual(nextHost.layerHosts.size, 1);
         r1.cr.emit('disconnected');
-        assert.strictEqual(r1.cr.layerHosts.size, 0);
-        assert(!r1.cr.layers.has(pending));
+        assert.strictEqual(nextHost.layerHosts.size, 0);
+        assert(!nextHost.layers.has(pending));
+        assert(nextHost.closed);
         r1.cr.emit('ready');
         r1.render(model, { enabled: true }, 4100);
+        await wait(40);
+        const failedHost = r1.mapCr;
         const failedRef = r1._maskRef;
-        assert(failedRef && failedRef !== pending);
-        r1.cr.emit('refused', 'layer', failedRef, 'shader failed');
-        r1.cr.emit('layer', failedRef, 'shown');
+        assert(failedRef && failedHost !== nextHost);
+        failedHost.emit('refused', 'layer', failedRef, 'shader failed');
+        failedHost.emit('layer', failedRef, 'shown');
         r1.render(model, { enabled: true }, 4200);
         assert.strictEqual(r1.lastSummary.hostModeActive, 'native');
-        assert.strictEqual(r1.cr.layerHosts.size, 0);
+        assert.strictEqual(r1.lastSummary.fullviewUnsupported, false);
+        assert.strictEqual(failedHost.layerHosts.size, 0);
+        assert.strictEqual(r1.mapCr, null);
         r1.close();
         env1.closeServer();
 
-        // 2. Older cluster-render <= 2.9.0 without host_layout: fullview_dials safely falls back to native 0x100
+        // A legacy renderer can satisfy the Store minimum but lack host_layout.
         const env2 = makeMockCR({ host_layers: 1, host_layout: 0, render_state: 1 });
         const r2 = new OverlayRenderer({ ClusterRender: env2.MockCR, confDir, wazeStatusPath: wazeFile, allowPanel: true });
         r2.connect();
@@ -3665,6 +3688,10 @@ function inBox(x, y, box) {
         assert.strictEqual(r2.lastSummary.hostModeActive, 'native', 'missing host_layout must safely fall back from fullview_dials to native');
         assert.strictEqual(env2.ops.some((o) => o.op === 'layer' && o.kind === 'effect'), false);
         assert.strictEqual(env2.ops.some((o) => o.op === 'host'), false, 'fallback must not host over dials');
+        assert.strictEqual(r2.lastSummary.fullviewUnsupported, true);
+        assert.strictEqual(r2.mapCr, null);
+        r2.render(model, { enabled: true, mapHostMode: 'center_panel' }, 3100);
+        assert.strictEqual(r2.lastSummary.fullviewUnsupported, false);
         r2.close();
         env2.closeServer();
 
@@ -3942,7 +3969,10 @@ function inBox(x, y, box) {
             host() {}
             unhost() {}
         }
-        const rBmp = new OverlayRenderer({ ClusterRender: BmpCR, allowPanel: true });
+        const speedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-speed-'));
+        const wazeStatusPath = path.join(speedDir, 'status.json');
+        fs.writeFileSync(wazeStatusPath, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
+        const rBmp = new OverlayRenderer({ ClusterRender: BmpCR, allowPanel: true, wazeStatusPath });
         rBmp.connect();
         const model = {
             units: unitsMod.METRIC_PRESET,
@@ -3953,7 +3983,7 @@ function inBox(x, y, box) {
         // Cold-boot guard: auto speed stays hidden until FullView map is actually live
         rBmp.render(model, { enabled: true, mapHostMode: 'fullview_dials', speedDisplayOffset: '3' }, 950);
         assert.strictEqual(rBmp.lastSummary.showClusterSpeed, false, 'Cold-boot guard must suppress auto redrawn speed before map is live');
-        rBmp.cr.emit('hosting', 'map', { state: 'live' });
+        rBmp.mapCr.emit('hosting', 'map', { state: 'live' });
         rBmp.render(model, { enabled: true, mapHostMode: 'fullview_dials', speedDisplayOffset: '3' }, 1000);
         assert.strictEqual(rBmp.lastSummary.showClusterSpeed, true, 'Auto redrawn speed must enable once hosting state is live');
         assert.strictEqual(rBmp.lastSummary.speedGpuText, false);
@@ -3985,10 +4015,11 @@ function inBox(x, y, box) {
             text(o) { const ref = this._n++; gpuOps.texts.push(Object.assign({ ref }, o)); return ref; }
             setText(ref, t) { gpuOps.setTexts.push({ ref, text: t }); return true; }
         }
-        const rGpu = new OverlayRenderer({ ClusterRender: GpuTextCR, allowPanel: true });
+        const rGpu = new OverlayRenderer({ ClusterRender: GpuTextCR, allowPanel: true, wazeStatusPath });
         rGpu.connect();
-        rGpu.cr.emit('hosting', 'map', { state: 'live' });
         const cfgGpu = { enabled: true, mapHostMode: 'fullview_dials', speedDisplayOffset: 'oem', speedFontStyle: 'sport' };
+        rGpu.render(model, cfgGpu, 1900);
+        rGpu.mapCr.emit('hosting', 'map', { state: 'live' });
         rGpu.render(model, cfgGpu, 2000);
         assert.strictEqual(rGpu.lastSummary.speedGpuText, true, 'Must use GPU text layer when cluster-render announces texts:1');
         assert.strictEqual(gpuOps.fonts.length, 2, 'Must upload 2 R8 digit glyph atlases (main + dilated bold shadow)');
@@ -4035,7 +4066,13 @@ function inBox(x, y, box) {
         rGpu.render(model, Object.assign({}, cfgGpu, { clusterSpeedOverlay: 'off' }), tAtlas + 200);
         assert.strictEqual(rGpu.lastSummary.speedGpuText, false);
         assert(gpuOps.sets.some((s) => s.opts.visible === false));
+        rGpu.render(model, cfgGpu, tAtlas + 300);
+        assert.strictEqual(rGpu.lastSummary.speedGpuText, true);
+        rGpu.mapCr.emit('disconnected');
+        assert.strictEqual(rGpu._speedGpu.visible, false);
+        assert.strictEqual(rGpu.renderSpeedFast(100, unitsMod.METRIC_PRESET, cfgGpu), false);
         rGpu.close();
+        fs.rmSync(speedDir, { recursive: true, force: true });
 
         // 4. SignalHub fires onSpeedChange when statusCarSpeed2 arrives (and skips identical values)
         const watchHandlers = {};
@@ -4247,13 +4284,14 @@ function inBox(x, y, box) {
         const rGuard = new OverlayRenderer({ ClusterRender: GuardCR, allowPanel: true, wazeStatusPath: wazeFile, crStatusPath: crFile, nativeZoomPath: zoomFile });
         rGuard.connect();
         rGuard.cr.emit('host', 'map', { into: 'panel' });
-        rGuard.cr.emit('hosting', 'map', { state: 'live' });
+        rGuard.render(modelBase, { enabled: true }, 950);
+        rGuard.mapCr.emit('hosting', 'map', { state: 'live' });
         rGuard.render(modelBase, { enabled: true, mapHostMode: 'fullview_dials', nativeMapZoom: '120' }, 1000);
         assert.strictEqual(rGuard.lastSummary.showClusterSpeed, false, 'FullView auto speed MUST stay hidden when CarPlay is not connected (wazeStatus=idle)');
         assert(!fs.existsSync(zoomFile), 'stock waze-on-cluster needs no zoom sidecar');
 
         // Once CarPlay stream is actually showing, FullView auto speed enables cleanly
-        fs.writeFileSync(wazeFile, JSON.stringify({ state: 'showing', target: 'panel' }));
+        fs.writeFileSync(wazeFile, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
         rGuard.render(modelBase, { enabled: true, mapHostMode: 'fullview_dials', nativeMapZoom: '100' }, 1600);
         assert.strictEqual(rGuard.lastSummary.showClusterSpeed, true, 'FullView auto speed must show once waze-on-cluster is actively showing');
         assert(!fs.existsSync(zoomFile), 'stock waze-on-cluster needs no zoom sidecar');
@@ -5022,7 +5060,7 @@ function inBox(x, y, box) {
     });
 
     /* 40. FullView Host-Anchor (#34), CallState Hardening & phoneCallYield Toggle (#31) */
-    await test('FullView host_anchor (#34), decodeCallState hardening & phoneCallYield toggle (#31)', () => {
+    await test('FullView mask as sole anchor, decodeCallState hardening & phoneCallYield toggle (#31)', () => {
         const { EventEmitter } = require('events');
 
         // 1. decodeCallState hardening: negative/terminal strings and out-of-range ints return 0
@@ -5052,18 +5090,17 @@ function inBox(x, y, box) {
         assert(aggOpts && aggOpts.pollMs === 5000, 'ConnectivityAggregator must enable 5000ms pollMs');
         aggHub.stop();
 
-        // 2. Mock ClusterRender with hostLayout=1 to test host_anchor & phone call yield/recovery
+        // 2. Mock ClusterRender with hostLayout=1 to test mask & phone call yield/recovery
         const hostCalls = [];
         const unhostCalls = [];
-        const created = [];
         class AnchorCR extends EventEmitter {
             effect() { return this._n++; }
             uniform(ref) { this.emit('layer', ref, 'shown'); }
 
-            constructor() { super(); this._n = 1; }
-            connect() {}
+            constructor() { super(); this._n = 1; this.hostLayers = this.hostLayout = this.renderState = true; }
+            connect() { this.emit('ready'); }
             close() {}
-            image(o) { const id = this._n++; created.push(Object.assign({ id }, o)); return id; }
+            image() { return this._n++; }
             pixels() { return true; }
             set() {}
             drop() {}
@@ -5075,11 +5112,6 @@ function inBox(x, y, box) {
         fs.writeFileSync(wazeFile, JSON.stringify({ state: 'idle', target: 'panel' }));
         const rAnch = new OverlayRenderer({ ClusterRender: AnchorCR, allowPanel: true, wazeStatusPath: wazeFile });
         rAnch.connect();
-        rAnch.cr.emit('ready');
-        rAnch.ready = true;
-        rAnch.crHostMask = true;
-        rAnch.hostingState = 'waiting';
-
         const minimalCfg = {
             enabled: true,
             displayTarget: 'cluster',
@@ -5110,45 +5142,39 @@ function inBox(x, y, box) {
             },
         };
 
-        // Startup with all widgets/alerts disabled & hostingState='waiting' -> host_anchor keeps panel eligible
+        // Even with every widget off, the effect alone makes the host eligible.
         rAnch.render(minModel, minimalCfg, 1000);
         assert.strictEqual(rAnch.lastSummary.panelAllowed, true);
         assert.strictEqual(rAnch.lastSummary.hostModeActive, 'fullview_dials');
-        assert(rAnch.layers.host_anchor && rAnch.layers.host_anchor.visible === true, 'host_anchor must be visible in minimal FullView');
-        const ha = rAnch.layers.host_anchor;
-        const hr = rAnch._fullviewHostRect();
-        assert(ha.rect.x >= hr.x && ha.rect.x + ha.rect.w <= hr.x + hr.w);
-        assert(ha.rect.y >= hr.y && ha.rect.y + ha.rect.h <= hr.y + hr.h);
-        assert(Array.from(ha.cv.d).every((b) => b === 0), 'host_anchor pixels must be 100% transparent (alpha=0)');
-        const haCreated = created.find((l) => l.w === ha.rect.w && l.h === ha.rect.h && l.z === 1);
-        assert(haCreated && haCreated.target === 'panel' && haCreated.contend === false);
+        assert(rAnch._maskRef);
+        assert.strictEqual(rAnch.layers.host_anchor, undefined);
         assert.strictEqual(hostCalls.length, 1);
 
-        // Native mode hides host_anchor and unhosts
+        // Native mode drops the effect and unhosts
         rAnch.render(minModel, Object.assign({}, minimalCfg, { mapHostMode: 'native' }), 2000);
-        assert.strictEqual(rAnch.layers.host_anchor.visible, false);
+        assert.strictEqual(Boolean(rAnch._maskRef), false);
         assert.strictEqual(unhostCalls.length, 1);
 
-        // Back to FullView -> host_anchor visible again and re-hosts
+        // Back to FullView -> effect created again and re-hosts
         rAnch.render(minModel, minimalCfg, 3000);
-        assert.strictEqual(rAnch.layers.host_anchor.visible, true);
+        assert.strictEqual(Boolean(rAnch._maskRef), true);
         assert.strictEqual(hostCalls.length, 2);
 
-        // Active phone call with phoneCallYield=true (default) -> yields panel, hides host_anchor, unhosts
+        // Active phone call with phoneCallYield=true (default) -> yields panel, drops the effect, unhosts
         const callModel = Object.assign({}, minModel, {
             telemetry: Object.assign({}, minModel.telemetry, { callState: 2, callActive: true, callRinging: false, callHoldActive: true }),
         });
         rAnch.render(callModel, minimalCfg, 4000);
         assert.strictEqual(rAnch.lastSummary.phoneCallYield, true);
         assert.strictEqual(rAnch.lastSummary.panelAllowed, false);
-        assert.strictEqual(rAnch.layers.host_anchor.visible, false);
+        assert.strictEqual(Boolean(rAnch._maskRef), false);
         assert.strictEqual(unhostCalls.length, 2);
 
-        // Call ends -> panelAllowed returns, host_anchor visible, and map re-hosts onto panel
+        // Call ends -> panelAllowed returns, effect created, and map re-hosts onto panel
         rAnch.render(minModel, minimalCfg, 7000);
         assert.strictEqual(rAnch.lastSummary.phoneCallYield, false);
         assert.strictEqual(rAnch.lastSummary.panelAllowed, true);
-        assert.strictEqual(rAnch.layers.host_anchor.visible, true);
+        assert.strictEqual(Boolean(rAnch._maskRef), true);
         assert.strictEqual(hostCalls.length, 3);
 
         // phoneCallYield=false -> keeps FullView & HUD visible even during ringing/active call
@@ -5159,7 +5185,7 @@ function inBox(x, y, box) {
         assert.strictEqual(rAnch.lastSummary.phoneCallYield, false);
         assert.strictEqual(rAnch.lastSummary.hudCallYield, false);
         assert.strictEqual(rAnch.lastSummary.panelAllowed, true);
-        assert.strictEqual(rAnch.layers.host_anchor.visible, true);
+        assert.strictEqual(Boolean(rAnch._maskRef), true);
         assert.strictEqual(unhostCalls.length, 2);
 
         rAnch.close();

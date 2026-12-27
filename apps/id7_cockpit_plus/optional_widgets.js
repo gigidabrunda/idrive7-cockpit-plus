@@ -60,7 +60,7 @@ function renderWidgets(renderer, model, s, now, env) {
     ], hud: [] };
     Object.keys(layers).forEach(k => {
         const l = layers[k];
-        if (occupied[l.target] && l.visible && names.indexOf(k) < 0 && k !== 'host_anchor') occupied[l.target].push(l.rect);
+        if (occupied[l.target] && l.visible && names.indexOf(k) < 0) occupied[l.target].push(l.rect);
     });
     const speed = renderer._lastSpeedCtx;
     if (speed && speed.show) occupied.panel.push(speed.spRect);
