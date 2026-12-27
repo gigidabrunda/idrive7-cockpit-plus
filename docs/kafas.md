@@ -1,11 +1,34 @@
-# KAFAS Live Diagnostics · Cockpit+ 0.9.33
+# KAFAS Live Diagnostics · Cockpit+ 0.9.34
 
 ## First drive on a USDM M440i
 
 1. While parked, enable Cockpit+ and **Green Light Alert**. Select **Auto**. Leave **BMW Gong**, **Show on Cluster** and **Show on HUD** off for silent observation. The detector still runs. No coding or extra app is needed.
-2. Open **Green Light Alert → KAFAS Live Diagnostics**. The same screen is under **Live Telemetry & Diagnostics**. Select **Start / stop signal recording** once. Check that the status changes to **Recording**. You can leave the screen.
-3. Drive normally. Have a passenger observe the page or review the recording afterwards. Never use an indicated color to decide when to move. A signal can belong to a different lane.
-4. In Park, select **Start / stop signal recording** again if still recording. Wait for the saved filename. Choose **Export diagnostics** to save a snapshot with the latest learning state. Select **Last recording + QR** or **Last export + QR** to review the corresponding file directly on the display.
+2. Drive normally through several intersections. The background service counts both sources even with the screen closed. Recording is optional. Let a passenger observe or wait until parked. Never use the display to decide when to move.
+3. Shift to Park after driving. Open **Green Light Alert → KAFAS Live Diagnostics → Previous Drive + QR**. Check the UTC timestamp. Photograph the complete screen straight on, including the white border. Also capture **Connection Diagnostics + QR** before any manual reconnect.
+4. If both counters stay at zero, open **Connection Diagnostics → Reconnect KAFAS Services** once while parked. Wait for setup, then capture the connection report again. This only restarts the two subscriptions. Check again after normal locking and unlocking. Include **Last Active Camera Session + QR** if available. State whether the car was freshly started or waking up and whether you saw the BMW traffic light display.
+5. For extra detail, optionally select **Start / stop signal recording** before a drive and again in Park. **Export diagnostics** saves a separate file. Neither action is required to share a report.
+
+## Automatic history
+
+The session starts with the detector. A shift to Park after Drive makes the session available immediately as **Previous Drive + QR**. Returning to Drive in the same detector session continues its counters. Stop or lock finalizes it. A startup without Drive or callbacks cannot replace a useful report. **Last Active Camera Session + QR** keeps the last completed session with camera callbacks, including rejected data. **Lifetime Statistics** includes the current run. Decode errors are a subset of rejections. Alerts count detector transitions, independent of audible playback.
+
+The app saves bounded summaries in data/kafas-history.json by temporary file and rename approximately once a minute during use, at Park and on stop. A restart can recover the last checkpoint. Abrupt power loss can lose recent activity. Invalid history is ignored. History follows the settings directory through updates that preserve app data. **Lifetime Statistics → Reset Diagnostic Statistics → Confirm statistics reset** clears automatic summaries and counters and restarts an enabled detector. It preserves learned profiles and separate recordings and exports.
+
+## Connection Diagnostics
+
+Read camera and BMW separately. The signs in order show configuration, proxy, subscription and provider. Plus means yes, minus means no, question mark means unknown. Callback describes availability registration. Times are UTC. Error fields retain earlier failures through retries.
+
+| Status | Interpretation |
+| --- | --- |
+| Off / Connecting / Reconnecting | Check the master and alert switches and lock state. Setup or a retry can take time. |
+| Missing configuration | The installed interface configuration or expected member could not be loaded. Check installation and the unit's catalog. |
+| Proxy failed / Subscription error | The native client failed to initialize or the member subscription failed. Retries are automatic. |
+| Unavailable / Waiting for provider / Provider unknown | A negative availability observation, no answer yet, or no reliable availability evidence, respectively. |
+| Connected, waiting for data | Provider and subscription are up. No callbacks observed on this connection yet. |
+| Receiving data / All reports rejected | Callbacks arrived. Check decode errors, rejection reasons and learning. Accepted includes pending observations. |
+| Previously receiving, now silent | No new callback for over ten seconds. Silence alone does not restart a healthy subscription. |
+
+If camera counts increase, check raw codes and **Learning progress**. Look for a rising vote count after qualifying stops and a lead of two. Compare saved codes with independent observations of the through signal, including after restart. If the counters remain zero across drives, the installed configuration, firmware, equipment, regional behavior and provider cadence need vehicle-specific investigation. The interface name alone cannot establish support.
 
 ## Sharing a report while parked
 

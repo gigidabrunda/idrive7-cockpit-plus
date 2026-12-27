@@ -1022,16 +1022,26 @@ function inBox(x, y, box) {
             await hu.ctx.background.lights.diagnostics.writing;
             const report = JSON.parse(fs.readFileSync(path.join(dataDir, 'kafas-diagnostics.json'), 'utf8'));
             assert.strictEqual(report.summary.sources.camera.count, 0);
-            assert.strictEqual(report.summary.sources.camera.status, 'Subscription error');
+            assert.strictEqual(report.summary.sources.camera.status, 'Missing configuration');
             let picture;
             hu.ui._image = (name, cv) => { if (name === 'KAFAS_REPORT_GFX') picture = cv; };
-            for (const kind of ['RECORDING', 'LIVE', 'EXPORT']) {
+            for (const kind of ['RECORDING', 'LIVE', 'EXPORT', 'PREVIOUS', 'CONNECTION', 'CAMERA']) {
                 picture = null;
                 await click('BTN_REPORT_' + kind);
                 assert(hu.stack.includes('KAFAS_REPORT'));
                 assert(picture && picture.w === 1600 && picture.h === 520);
                 await hu.ui.close('KAFAS_REPORT');
             }
+            await click('BTN_LINKS');
+            assert(hu.stack.includes('LINKS') && cellsUpdated.KAFAS_CLINK && cellsUpdated.KAFAS_NLINK);
+            await click('BTN_RECONNECT');
+            await hu.ui.close('LINKS');
+            await click('BTN_TOTALS');
+            assert(hu.stack.includes('TOTALS') && cellsUpdated.KAFAS_TOTAL);
+            await click('BTN_CLEAR_STATS');
+            await click('BTN_CONFIRM_STATS');
+            await hu.ctx.background.lights.diagnostics.history.writing;
+            await hu.ui.close('TOTALS');
             await click('BTN_lightHud');
             await click('BTN_POS_DOWN');
             assert.strictEqual(hu.settings.get('lightHudY'), 10);
@@ -5142,6 +5152,7 @@ function inBox(x, y, box) {
 
     await require('./optional_widgets_test')(test);
     await require('./kafas_test')(test);
+    await require('./kafas_recovery_test')(test);
     console.log('\nAll ' + passed + ' tests passed.');
     process.exit(0);
 })().catch((err) => {

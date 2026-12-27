@@ -3,8 +3,7 @@
 // Adapted from TheoneLT83/Cluster-apps robertn_waze_cluster/app/green_light.js.
 // Only consecutive reports from a single stopped approach can arm a transition.
 const { KafasDiagnostics } = require('./kafas_diagnostics');
-const FORESIGHT = 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl';
-const CAMERA = 'de.bmw.environmentalmodel.TrafficLightRecognitionFrontCameraLegacy';
+const { Connection } = require('./kafas_connection');
 const GONG = 'de.bmw.infotainment.gp.gongplayer.IGPCommand';
 const EVENTS = { AMPEL_ROT: 12, AMPEL_ROT_GELB: 13, AMPEL_GELB: 14, AMPEL_GRUEN: 15, AMPEL_GRUEN_PULSIEREND: 16,
     AMPEL_GRUEN_SCHILD_RECHTS_OBEN: 17, AMPEL_GRUEN_SCHILD_RECHTS_UNTEN: 18 };
@@ -115,7 +114,12 @@ class Detector {
         else if (arrow !== 0 && arrow !== 255) reason = 'Arrow or unknown direction';
         else if (!Number.isInteger(code) || code < 0 || code >= 15) reason = 'Invalid color code';
         else if (v.qualityRecognitionTrafficLight !== undefined && !(quality > 0)) reason = 'Insufficient quality';
+        // A different, clearly remote object must never refresh the selected
+        // lamp or break its confirmation. Unknown geometry remains ambiguous.
+        if (Number.isInteger(id) && id >= 0 && id < 255 && x > 0.5 && x <= 150 &&
+            Math.abs(y) > 12 && Math.abs(y) <= 60 && !this.objects.has(id)) return 'Other road';
         if (reason) { this.clear(); return reason; }
+        if (this.map && this.map.ahead(t) === false) { this.clear(); return 'No mapped light'; }
         this.objects.forEach((at, key) => { if (!recent(t, at)) this.objects.delete(key); });
         this.objects.set(id, t);
         if (this.objects.size !== 1) { this.clear(); return 'Multiple objects'; }
@@ -171,6 +175,7 @@ class GreenLight {
         this.ctx = ctx;
         this.hub = hub;
         this.diagnostics = new KafasDiagnostics(ctx, hub);
+        this.closing = {};
         this.handle = 80;
         this.lastGo = -Infinity;
     }
@@ -178,29 +183,11 @@ class GreenLight {
         const l = this.hub.live;
         return !l.carLocked && l.stage === 'D' && recent(t, this.hub.sampleTimes.speedKmh) ? l.speedKmh : null;
     }
-    async subscribe(detector, iface, field, method) {
-        const signals = this.ctx.signals;
-        try {
-            const p = await signals.proxy(iface, '1');
-            if (this.detector !== detector) return shutdown(p);
-            this.proxies.push(p);
-            this.diagnostics.status(method, 'Waiting for data');
-            await signals.on(p, field, v => {
-                if (this.detector !== detector) return;
-                const now = Date.now();
-                const frame = detector.decode(method, v);
-                const reason = detector[method](v, now, this.speed(now));
-                this.diagnostics.receive(method, now, frame, reason || null);
-            }, this.ctx.log);
-            if (signals.onAvailable && this.detector === detector) await signals.onAvailable(p, on => {
-                if (this.detector !== detector) return;
-                this.diagnostics.status(method, on ? 'Connected' : 'Unavailable');
-                if (!on) detector.clear();
-            });
-        } catch (e) {
-            if (this.detector === detector) this.diagnostics.status(method, 'Subscription error');
-            this.ctx.log.warn(field + ': ' + e);
-        }
+    reconnect() {
+        if (!this.detector) return;
+        this.detector.clear();
+        this.detector.objects.clear();
+        this.connections.forEach(c => c.restart());
     }
     update(t) {
         const s = this.ctx.settings;
@@ -209,13 +196,20 @@ class GreenLight {
             return null;
         }
         if (!this.detector) {
-            this.proxies = [];
-            this.detector = new Detector(s, () => { if (s.get('lightGong')) this.gong(false); });
+            this.detector = new Detector(s, () => {
+                this.diagnostics.alerts++;
+                if (s.get('lightGong')) this.gong(false);
+            });
             this.detector.lastGo = this.lastGo;
             this.diagnostics.start(this.detector);
-            this.subscribe(this.detector, FORESIGHT, 'displayForesight', 'native');
-            this.subscribe(this.detector, CAMERA, 'RecognitionTrafficLightCamera', 'camera');
+            this.connections = ['camera', 'native'].map(key => new Connection(this, key));
+        } else if (t - this.updated > 30000 || t < this.updated) {
+            this.detector.moved = false;
+            this.reconnect();
         }
+        this.updated = t;
+        this.connections.forEach(c => c.tick(t));
+        this.diagnostics.checkpoint(t);
         this.diagnostics.expire(t);
         this.detector.tick(t, this.speed(t));
         return this.detector.shown;
@@ -259,8 +253,8 @@ class GreenLight {
         this.diagnostics.stop(Date.now());
         this.lastGo = this.detector.lastGo;
         this.detector = null;
-        this.proxies.forEach(shutdown);
-        this.proxies = [];
+        this.connections.forEach(c => c.close());
+        this.connections = [];
     }
 }
 module.exports = { Detector, GreenLight };

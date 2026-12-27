@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.34
+
+- Added independent camera and BMW Foresight recovery, manual reconnect, guarded initial field reads and callback counts before decoding.
+- Added automatic session summaries, lifetime counts, separate diagnostic reset and three offline QR reports. Existing recordings, exports and saved camera profiles remain compatible.
+- Prevented clearly distant lateral objects from interrupting a valid central lamp. Ambiguous signals still suppress alerts.
+- Added production signal manifest checks. Application ID, native dependencies, autostart and Store feed remain unchanged. [US M440i test procedure](docs/kafas.md) and [upstream comparison](docs/kafas-upstream-audit.md).
+
 ## 0.9.33
 
 - Added frozen KAFAS reports for a live snapshot, the last recording and the last diagnostic export. Each report includes an offline QR code with a plain-text summary.

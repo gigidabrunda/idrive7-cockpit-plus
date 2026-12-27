@@ -101,7 +101,7 @@ function readTarEntries(tgzPath) {
   return entries;
 }
 
-function verifyPackage(stageDir, tgzPath, appSpec) {
+function verifyPackage(stageDir, tgzPath, appSpec, production) {
   const entries = readTarEntries(tgzPath);
   const names = Array.from(entries.keys());
   const required = [
@@ -112,6 +112,18 @@ function verifyPackage(stageDir, tgzPath, appSpec) {
   for (const r of required) {
     if (!names.includes(r)) {
       throw new Error(`Missing required file in OAP app package: ${r} (got ${names.slice(0, 8).join(', ')})`);
+    }
+  }
+  if (production) {
+    const { CAMERA, FORESIGHT } = require('../apps/id7_cockpit_plus/kafas_connection');
+    const spec = JSON.parse(entries.get('package/javascript/kit/app-spec.json'));
+    const proxies = JSON.parse(entries.get('package/manifest.json')).proxies;
+    if (spec.version !== appSpec.version || !spec.optional[CAMERA] || !spec.optional[FORESIGHT] ||
+        proxies[CAMERA].instances !== '1' || proxies[FORESIGHT].instances !== '1' ||
+        !proxies[CAMERA].broadcasts.includes('RecognitionTrafficLightCamera') ||
+        proxies[FORESIGHT].attributes.displayForesight !== 's') throw Error('Invalid KAFAS signal manifest');
+    for (const file of ['green_light', 'kafas_connection', 'kafas_history', 'kafas_diagnostics', 'kafas_report']) {
+      if (!entries.has('package/javascript/' + file + '.js')) throw Error('Missing ' + file);
     }
   }
   const hasSdk = names.some((f) => f.includes('oap-sdk'));
@@ -271,7 +283,7 @@ function main() {
   if (!fs.existsSync(appTgzPath)) {
     throw new Error(`Expected tarball not produced: ${appTgzPath}`);
   }
-  const appVerified = verifyPackage(appStageDir, appTgzPath, appManifest);
+  const appVerified = verifyPackage(appStageDir, appTgzPath, appManifest, true);
 
   // 2. Build cockpit-fullview companion root tool tarball
   const rawTool = JSON.parse(fs.readFileSync(path.join(TOOL_DIR, 'component.json'), 'utf8'));
