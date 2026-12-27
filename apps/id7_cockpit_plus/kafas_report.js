@@ -5,7 +5,9 @@ const fs = require('fs');
 const path = require('path');
 const qr = require('./kit/qr');
 const FILES = { recording: 'kafas-recording.json', export: 'kafas-diagnostics.json' };
-const TITLES = { live: 'Live snapshot', recording: 'Last recording', export: 'Last export' };
+const { explanation } = require('./kafas_diagnostics');
+const TITLES = { previous: 'Previous Drive', camera: 'Last Active Camera Session',
+    connection: 'Connection Diagnostics', live: 'Live snapshot', recording: 'Last recording', export: 'Last export' };
 const num = v => Number.isFinite(v) ? String(v) : '--';
 const codes = c => c ? [Array.isArray(c.red) ? c.red.map(num).join(',') : num(c.red), num(c.yellow), num(c.green)].join('/') : '--';
 const label = v => typeof v === 'string' && /^[A-Za-z0-9 .-]{1,32}$/.test(v) ? v : '--';
@@ -44,36 +46,51 @@ function summarize(kind, data) {
             reasons[k] = (reasons[k] || 0) + 1;
         }
     }
+    if (!frames.length) {
+        Object.keys(cam.raw || {}).forEach(k => {
+            if (/^(?:[0-9]|1[0-5])$/.test(k) && Number.isSafeInteger(cam.raw[k])) raw[k] = cam.raw[k];
+        });
+        Object.assign(reasons, cam.reasons);
+    }
     const top = obj => Object.keys(obj).sort((a, b) => obj[b] - obj[a]);
-    const cause = top(reasons)[0];
-    const reject = cause ? cause + ' x' + reasons[cause] : label((cam.rejected || {}).result);
-    const f = example || samples[samples.length - 1] || cam.last || {};
+    const cause = top(reasons).find(k => k !== 'Drive required' && k !== 'Moving');
+    const reject = cause ? label(cause) + ' x' + num(reasons[cause]) : label((cam.rejected || {}).result);
+    const f = example || samples[samples.length - 1] || cam.valid || cam.last || {};
     const distance = v => Number.isFinite(v) ? v.toFixed(1) : '--';
     const sample = [num(f.id), num(f.code), distance(f.x), distance(f.y), num(f.arrow), num(f.quality)].join(' / ');
     const votes = s.votes.reduce((n, v) => n + v.count, 0);
     const candidate = s.lead > 0 && s.votes.length ? s.votes[0].codes : null;
     const stamp = new Date(s.at).toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
-    const status = src => label(src.status) + ' / ' + num(src.count);
+    const status = src => label(explanation(src, s.at)) + ' / ' + num(src.count);
     const observed = top(raw).slice(0, 5).map(k => k + ' x' + raw[k]).join('   ') || '--';
     const transitions = s.transitions.slice(0, 5).map(v =>
         (v.source === 'camera' ? '#' + num(v.id) : 'BMW') + ' ' + num(v.from) + '>' + num(v.to));
     const mode = label(s.profile).toUpperCase() + ' / ' + label(s.learning);
     const mapping = codes(s.codes || candidate);
+    const flag = v => v == null ? '?' : v ? '+' : '-';
+    const flags = v => [v.config, v.proxy, v.subscribed, v.available].map(flag).join(' ') + '  ' + label(v.callback);
+    const counts = v => [v.accepted, v.rejects, v.decode, v.retries].map(num).join('/');
+    const error = v => label(v.lastError || v.subscriptionError || v.connectionError || v.readError);
+    const link = (title, v) => [title, flags(v), counts(v), error(v)].join(' ');
     const info = [
         'Cockpit+ ' + label(data.version) + ' KAFAS ' + kind + ' ' + stamp,
         'Session camera ' + status(cam) + ', BMW ' + status(bmw),
+        'Config Proxy Sub Provider Callback OK/Reject/Decode/Retry Error',
+        link('Cam', cam), link('BMW', bmw),
+        'Duration ' + num(s.duration) + 's Alerts ' + num(s.alerts),
         'Profile ' + mode + ', votes ' + votes + ', lead ' + num(s.lead),
         (s.codes ? 'R/Y/G ' : 'Candidate R/Y/G ') + mapping,
-        'ID/code/Xm/Ym/arrow/Q ' + sample,
         'Camera rejection ' + reject,
+        'Top codes ' + observed,
+        'Changes ' + (transitions.slice(0, 3).join(', ') || '--'),
+        'ID/code/Xm/Ym/arrow/Q ' + sample,
         'BMW rejection ' + label((bmw.rejected || {}).result),
         'Retained ' + frames.length + ', camera ' + samples.length + ', dropped ' + num(data.dropped),
-        'Top codes ' + observed,
-        'Changes newest first ' + (transitions.join(', ') || '--'),
     ];
     // Keep complete lines, at a readable module size even for long rejection labels.
-    while (Buffer.byteLength(info.join('\n')) > qr.capacity(18, 'M')) info.pop();
-    return { title: TITLES[kind], stamp, camera: status(cam), bmw: status(bmw), mode, mapping,
+    while (info.length && Buffer.byteLength(info.join('\n')) > qr.capacity(18, 'M')) info.pop();
+    return { title: TITLES[kind], stamp, duration: num(s.duration), alerts: num(s.alerts),
+        links: kind === 'connection' ? [cam, bmw].map(v => [flags(v), counts(v), error(v)]) : null, camera: status(cam), bmw: status(bmw), mode, mapping,
         candidate: !s.codes && Boolean(candidate), votes, lead: s.lead, sample, reject, observed,
         recent: transitions.slice(0, 3).join('    ') || '--', frames: frames.length, text: info.join('\n') };
 }
@@ -99,14 +116,24 @@ function drawReport(cv, report, tr) {
     cv.fillRect(36, 75, 1036, 2, '#2b455e');
     cell(36, 114, 'Front camera', report.camera, 480);
     cell(558, 114, 'BMW Foresight', report.bmw, 510);
-    cell(36, 198, 'Profile / Learning', report.mode + (report.votes ? '   ' + tr('Lead') + ' ' + report.lead + '/2' : ''), 490);
-    cell(558, 198, report.candidate ? 'Candidate red / Yellow / Green' : 'Red / Yellow / Green', report.mapping, 510);
-    cell(36, 282, 'ID / Code / X / Y / Arrow / Quality', report.sample, 490);
-    cell(558, 282, 'Camera rejection', report.reject, 510);
-    cell(36, 366, 'Top raw codes', report.observed, 490);
-    cell(558, 366, 'Latest changes', report.recent, 510);
+    if (report.links) {
+        report.links.forEach((values, i) => {
+            const x = i ? 558 : 36;
+            cell(x, 198, 'Config / Proxy / Subscription / Provider / Callback', values[0], 490);
+            cell(x, 282, 'Accepted / Rejected / Decode errors / Retries', values[1], 490);
+            cell(x, 366, 'Last error', values[2], 490);
+        });
+    } else {
+        cell(36, 198, 'Profile / Learning', report.mode + (report.votes ? '   ' + tr('Lead') + ' ' + report.lead + '/2' : ''), 490);
+        cell(558, 198, report.candidate ? 'Candidate red / Yellow / Green' : 'Red / Yellow / Green', report.mapping, 510);
+        cell(36, 282, 'ID / Code / X / Y / Arrow / Quality', report.sample, 490);
+        cell(558, 282, 'Camera rejection', report.reject, 510);
+        cell(36, 366, 'Top raw codes', report.observed, 490);
+        cell(558, 366, 'Latest changes', report.recent, 510);
+    }
     cv.fillRect(36, 433, 1036, 2, '#2b455e');
-    line(tr('Votes') + ' ' + report.votes + '    /    ' + tr('Saved samples') + ' ' + report.frames,
+    line(report.duration + ' s    /    ' + tr('Alerts') + ' ' + report.alerts + '    /    ' +
+        (report.frames ? tr('Saved samples') + ' ' + report.frames : tr('Votes') + ' ' + report.votes),
         36, 483, 26, 585, muted);
     line(tr('Scan or photograph'), 680, 483, 27, 390, blue);
     const q = qr.encode(Buffer.from(report.text, 'utf8'), { ecl: 'M' });
@@ -143,9 +170,10 @@ function installReport(ctx, diag, tr) {
         await ui.open('KAFAS_REPORT');
         try {
             if (diag.writing) await diag.writing;
-            const data = kind === 'live' ? { summary: diag.snapshot(Date.now()), version: ctx.spec.version,
+            const saved = kind === 'previous' || kind === 'camera';
+            const data = saved ? diag.history.data[kind] : kind === 'live' || kind === 'connection' ? { summary: diag.snapshot(Date.now()), version: ctx.spec.version,
                 frames: [], dropped: 0 } : await readReport(ctx.dataDir, kind);
-            if (id === request) report = summarize(kind, data);
+            if (id === request) report = data ? summarize(kind, data) : { title: TITLES[kind], error: 'No saved file yet' };
         } catch (err) {
             if (id === request) report = { title: TITLES[kind], error: err.code === 'ENOENT' ? 'No saved file yet' : 'Cannot read report' };
         }

@@ -7,14 +7,31 @@ const WINDOW_MS = 600000;
 const fresh = (now, at) => Number.isFinite(at) && now >= at && now - at <= 1000;
 const number = n => Number.isFinite(n) ? n : null;
 const display = n => n === null || n === undefined ? '--' : String(n);
-const source = status => ({ status, count: 0, last: null, rejected: null });
+const { CAMERA, FORESIGHT } = require('./kafas_connection');
+const { History } = require('./kafas_history');
+const source = (status, iface) => ({ status, iface, instance: '1', config: null, available: null,
+    proxy: false, subscribed: false, callback: 'Unknown', attempts: 0, retries: 0, errors: 0, successes: 0,
+    count: 0, accepted: 0, rejects: 0, decode: 0, raw: {}, reasons: {}, last: null, rejected: null });
+function explanation(v, now) {
+    if (v.status === 'Off') return 'Off';
+    if (!v.subscribed || v.available === false) return v.status;
+    if (v.current) {
+        if (now - v.received > 10000) return 'Previously receiving, now silent';
+        if (!v.accepted) return 'All reports rejected';
+        return 'Receiving data';
+    }
+    if (v.available) return 'Connected, waiting for data';
+    return v.callback === 'Active' ? 'Waiting for provider' : 'Provider unknown';
+}
 
 class KafasDiagnostics {
     constructor(ctx, hub) {
         this.ctx = ctx;
         this.hub = hub;
         this.detector = null;
-        this.sources = { camera: source('Off'), native: source('Off') };
+        this.history = new History(ctx);
+        this.alerts = 0;
+        this.sources = { camera: source('Off', CAMERA), native: source('Off', FORESIGHT) };
         this.objects = new Map();
         this.transitions = [];
         this.frames = [];
@@ -22,30 +39,54 @@ class KafasDiagnostics {
         this.recording = false;
         this.fileStatus = '';
     }
+    resetStatistics() {
+        this.history.reset();
+        this.sources = { camera: source('Off', CAMERA), native: source('Off', FORESIGHT) };
+        this.transitions = [];
+        this.since = undefined;
+        this.alerts = 0;
+    }
     start(detector) {
         this.detector = detector;
-        this.sources = { camera: source('Connecting'), native: source('Connecting') };
+        this.history.base = this.history.data.total;
+        this.since = Date.now();
+        this.nextSave = this.since + 60000;
+        this.drove = false;
+        this.parked = false;
+        this.alerts = 0;
+        this.sources = { camera: source('Connecting', CAMERA), native: source('Connecting', FORESIGHT) };
         this.objects.clear();
         this.transitions = [];
     }
     stop(t) {
         if (this.recording) this.finish(t);
+        this.history.save(this.snapshot(t), true);
         this.detector = null;
         this.sources.camera.status = this.sources.native.status = 'Off';
         this.objects.clear();
     }
-    status(key, state) {
-        this.sources[key].status = state;
-        if (state === 'Unavailable' || state === 'Subscription error') {
-            if (key === 'camera') this.objects.clear();
-            this.sources[key].last = null;
+    checkpoint(t) {
+        const stage = this.hub.live.stage;
+        if (stage === 'D') { this.drove = true; this.parked = false; }
+        if (t < this.since) { this.since = t; this.nextSave = t + 60000; }
+        const parked = this.drove && stage === 'P';
+        if ((parked && !this.parked) || (t >= this.nextSave && !this.parked &&
+            (this.drove || this.sources.camera.count || this.sources.native.count))) {
+            this.parked = parked;
+            this.nextSave = t + 60000;
+            this.history.save(this.snapshot(t), parked);
         }
+    }
+    breakStream(key) {
+        if (key === 'camera') this.objects.clear();
+        this.sources[key].current = false;
+        this.sources[key].last = null;
     }
     expire(t) {
         this.objects.forEach((f, id) => { if (!fresh(t, f.at)) this.objects.delete(id); });
         if (this.recording && t - this.started >= WINDOW_MS) this.finish(t);
     }
-    receive(key, t, raw, result) {
+    receive(key, t, raw, result, counted) {
         this.expire(t);
         const service = this.sources[key], d = this.detector;
         const stage = this.hub.live.stage;
@@ -66,8 +107,16 @@ class KafasDiagnostics {
                 fromColour: prev.colour, toColour: frame.colour });
             if (this.transitions.length > 10) this.transitions.pop();
         }
-        service.status = 'Connected';
-        service.count++;
+        if (!counted) service.count++;
+        if (service.available !== false) service.status = 'Connected';
+        if (valid(frame.code) || (camera && frame.code === 15)) service.raw[frame.code] = (service.raw[frame.code] || 0) + 1;
+        if (result) {
+            service.rejects++;
+            service.reasons[result] = (service.reasons[result] || 0) + 1;
+        } else {
+            service.accepted++;
+            service.valid = frame;
+        }
         service.last = frame;
         if (result) service.rejected = frame;
         if (this.recording) this.frames[this.total++ % LIMIT] = frame;
@@ -84,7 +133,8 @@ class KafasDiagnostics {
         let objects = 0;
         this.objects.forEach(f => { if (fresh(now, f.at)) objects++; });
         return {
-            at: now, active: Boolean(d), sources: this.sources, objects, transitions: this.transitions,
+            since: this.since, duration: Math.max(0, Math.floor((now - this.since) / 1000)) || 0,
+            drove: this.drove, alerts: this.alerts, at: now, active: Boolean(d), sources: this.sources, objects, transitions: this.transitions,
             profile, codes, saved, votes, lead, learning: profile !== 'auto' ? 'Manual' : saved ? 'Learned' : d ? 'Learning' : 'Off',
             source: track ? (track.id === 'native' ? 'native' : 'camera') : null,
             colour: track && track.colour, confirmed: Boolean(track && track.confirmed),
@@ -144,13 +194,37 @@ function drawDiagnostics(diag, now, row, tr) {
     const s = diag.snapshot(now);
     const cam = s.sources.camera, native = s.sources.native, f = cam.last || {};
     const age = v => !v || v.at > now ? '--' : (now - v.at) + ' ms' + (fresh(now, v.at) ? '' : ' ' + tr('Stale'));
-    const status = v => tr(v.status) + ' | ' + v.count + ' ' + tr('messages') + ' | ' + age(v.last);
+    const status = v => tr(explanation(v, now)) + ' | ' + v.count + ' ' + tr('messages') + ' | ' + age(v.received ? { at: v.received } : v.last);
     const reject = v => v.rejected ? tr(v.rejected.result) + ' | ' +
         (Number.isInteger(v.rejected.id) ? '#' + v.rejected.id + ' ' : '') +
         tr('Code') + ' ' + display(v.rejected.code) + ' | ' + age(v.rejected) : '--';
     const put = (id, title, value) => row('KAFAS_' + id, tr(title), value);
     put('CAM', 'Front camera', status(cam));
     put('BMW', 'BMW Foresight', status(native) + ' | ' + tr('Code') + ' ' + display(native.last && native.last.code));
+    const flag = v => v == null ? '?' : v ? '+' : '-';
+    const time = t => t ? new Date(t).toISOString().slice(0, 19).replace('T', ' ') : '--';
+    [cam, native].forEach((v, i) => {
+        const key = i ? 'N' : 'C';
+        put(key + 'ID', (i ? tr('BMW Foresight') : tr('Front camera')) + ' | ' + tr(explanation(v, now)),
+            v.iface + ' / ' + v.instance);
+        put(key + 'LINK', 'Config / Proxy / Subscription / Provider / Callback',
+            [flag(v.config), flag(v.proxy), flag(v.subscribed), flag(v.available), tr(v.callback)].join(' / '));
+        put(key + 'RX', 'Accepted / Rejected / Decode errors', [v.accepted, v.rejects, v.decode].join(' / '));
+        put(key + 'TRY', 'Attempts / Retries / Subscriptions', [v.attempts, v.retries, v.successes].join(' / '));
+        put(key + 'UTC', 'Connected / Provider change (UTC)', time(v.connected) + ' / ' + time(v.changed));
+        put(key + 'ERR', 'Connection / Subscription / Read error',
+            [v.connectionError, v.subscriptionError, v.readError].map(e => e ? tr(e) : '--').join(' / '));
+        const f = v.valid || {};
+        if (i) put(key + 'GOOD', 'Last accepted code / Initial read', [f.code, v.initial].map(display).join(' / '));
+        else put(key + 'GOOD', 'Last accepted ID / Code / X / Y', [f.id, f.code, f.x, f.y].map(display).join(' / '));
+    });
+    const total = diag.detector ? diag.history.lifetime(s) : diag.history.data.total;
+    put('TOTAL', 'Camera / BMW / Alerts', [total.camera.count, total.native.count, total.alerts].join(' / '));
+    for (const k of ['camera', 'native']) {
+        const v = total[k];
+        put('TOTAL_' + k, (k === 'camera' ? tr('Front camera') : tr('BMW Foresight')) + ' | ' +
+            tr('Accepted / Rejected / Decode / Subscriptions / Retries / Errors'), [v.accepted, v.rejects, v.decode, v.successes, v.retries, v.errors].join(' / '));
+    }
     put('OBJECT', 'Lights / Last ID / Raw code', s.objects + ' / ' + display(f.id) + ' / ' + display(f.code));
     put('POS', 'Last distance / Lateral / Arrow / Quality', [f.x, f.y, f.arrow, f.quality].map((v, i) =>
         i < 2 && Number.isFinite(v) ? v.toFixed(1) + ' m' : display(v)).join(' / '));
@@ -168,7 +242,7 @@ function drawDiagnostics(diag, now, row, tr) {
     put('REJECT', 'Last camera rejection', reject(cam));
     put('NATIVE_REJECT', 'Last BMW rejection', reject(native));
     const remaining = s.recording ? ' ' + Math.max(0, Math.ceil((WINDOW_MS - now + s.started) / 1000)) + ' s' : '';
-    put('FILE', 'Signal recording', tr(s.recording ? 'Recording' : 'Stopped') + remaining + ' | ' + diag.frames.length +
+    put('FILE', 'Signal recording', (diag.history.failed ? tr('Export failed') + ' | ' : '') + tr(s.recording ? 'Recording' : 'Stopped') + remaining + ' | ' + diag.frames.length +
         '/' + LIMIT + (diag.fileStatus ? ' | ' + tr(diag.fileStatus) : ''));
     for (let i = 0; i < 10; i++) {
         const item = s.transitions[i];
@@ -178,4 +252,4 @@ function drawDiagnostics(diag, now, row, tr) {
         put('T' + i, tr('Last 10 transitions') + ' #' + (i + 1), value);
     }
 }
-module.exports = { KafasDiagnostics, drawDiagnostics };
+module.exports = { KafasDiagnostics, drawDiagnostics, explanation };

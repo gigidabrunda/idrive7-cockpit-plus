@@ -108,7 +108,13 @@ async function watch(iface, instance, handlers, log, opts) {
 async function proxy(iface, instance) {
     if (!someip) throw new Error('someip native module not available');
     const cfg = loadConfig(iface);
-    return nativeTick(() => someip.buildProxy(cfg, String(instance)).then((p) => p.init().then(() => p)), true);
+    return nativeTick(() => someip.buildProxy(cfg, String(instance)).then(async p => {
+        try { await p.init(); return p; }
+        catch (err) {
+            try { if (p.shutdown) await p.shutdown(); } catch (_) { /* preserve init error */ }
+            throw err;
+        }
+    }), true);
 }
 
 /** Call a method on a proxy from proxy(); params = the method's argument struct. */
@@ -137,7 +143,9 @@ function on(p, name, fn, log) {
 }
 
 /** Availability of a proxy's provider; fn(bool) on every change. */
-function onAvailable(p, fn) {
+function onAvailable(p, fn, strict) {
+    // Opt in to observable registration failures without changing older callers.
+    if (strict) return nativeTick(() => p.subscribeToAvailability(a => fn(!!a)), true);
     return nativeTick(() => { try { return p.subscribeToAvailability((a) => fn(!!a)); } catch (e) { return null; } }, true)
         .then(() => { if (p.isAvailable && p.isAvailable()) fn(true); });
 }

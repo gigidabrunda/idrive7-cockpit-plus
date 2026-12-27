@@ -992,6 +992,17 @@ mgu.run({
             refreshKafas(Date.now());
             ui.open('KAFAS');
         }));
+        ['LINKS', 'TOTALS', 'CLEAR_STATS'].forEach(name => ui.onClick('BTN_' + name, () => ui.open(name)));
+        ui.onClick('BTN_RECONNECT', () => {
+            runtime.lights.reconnect();
+            refreshKafas(Date.now());
+        });
+        ui.onClick('BTN_CONFIRM_STATS', () => {
+            runtime.lights.stop();
+            kafas.resetStatistics();
+            tick(Date.now(), true);
+            ui.close('CLEAR_STATS');
+        });
         ui.onClick('BTN_KAFAS_RECORD', () => {
             kafas.toggle(Date.now());
             refreshKafas(Date.now());
@@ -1042,7 +1053,7 @@ mgu.run({
             } else if (name === 'LAYOUT_POS') {
                 layoutPosVisible = shown;
                 if (shown) syncLayoutPosStatus();
-            } else if (name === 'KAFAS') {
+            } else if (name === 'KAFAS' || name === 'LINKS' || name === 'TOTALS') {
                 kafasVisible = shown;
                 if (shown) refreshKafas(Date.now());
             } else if (name === 'DIAG') {

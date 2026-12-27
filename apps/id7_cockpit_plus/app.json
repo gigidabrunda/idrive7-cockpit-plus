@@ -2,7 +2,7 @@
   "id": "id7_cockpit_plus",
   "title": "Cockpit+",
   "description": "Cockpit+ for BMW iDrive 7 (KOMBI4 + HUD): calibrated KOMBI4 bezel SDF FullView with 340/7 halo & custom fade width, symmetric Center Small Map (0x203), Pure Stock 0x100+0x200 mode, smooth BC card cycling, raised 5AU turn card & ETA pill, and bold HUD navigation",
-  "version": "0.9.33",
+  "version": "0.9.34",
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "idrive7-cockpit-plus",
@@ -27,7 +27,9 @@
   "repoLink": "github.com/Hyperionism/idrive7-cockpit-plus",
   "loggingId": "OA7C",
   "iconGlyph": "id7_cockpit_plus",
-  "mguHmi": ["ID7"],
+  "mguHmi": [
+    "ID7"
+  ],
   "requires": {
     "cluster-render": "2.9.11",
     "waze-on-cluster": "2.9.8",
@@ -754,6 +756,31 @@
         ],
         [
           "button",
+          "BTN_REPORT_PREVIOUS",
+          "Previous Drive + QR"
+        ],
+        [
+          "button",
+          "BTN_REPORT_CONNECTION",
+          "Connection Diagnostics + QR"
+        ],
+        [
+          "button",
+          "BTN_LINKS",
+          "Connection Diagnostics"
+        ],
+        [
+          "button",
+          "BTN_REPORT_CAMERA",
+          "Last Active Camera Session + QR"
+        ],
+        [
+          "button",
+          "BTN_TOTALS",
+          "Lifetime Statistics"
+        ],
+        [
+          "button",
           "BTN_REPORT_RECORDING",
           "Last recording + QR"
         ],
@@ -884,6 +911,130 @@
       "kind": "canvas",
       "title": "KAFAS report",
       "chrome": false
+    },
+    {
+      "name": "LINKS",
+      "kind": "menu",
+      "title": "Connection Diagnostics",
+      "repoLink": false,
+      "items": [
+        [
+          "button",
+          "BTN_RECONNECT",
+          "Reconnect KAFAS Services"
+        ],
+        [
+          "tworow",
+          "KAFAS_CID",
+          "Front camera"
+        ],
+        [
+          "tworow",
+          "KAFAS_CLINK",
+          "Config / Proxy / Subscription / Provider / Callback"
+        ],
+        [
+          "tworow",
+          "KAFAS_CRX",
+          "Accepted / Rejected / Decode errors"
+        ],
+        [
+          "tworow",
+          "KAFAS_CTRY",
+          "Attempts / Retries / Subscriptions"
+        ],
+        [
+          "tworow",
+          "KAFAS_CUTC",
+          "Connected / Provider change (UTC)"
+        ],
+        [
+          "tworow",
+          "KAFAS_CERR",
+          "Connection / Subscription / Read error"
+        ],
+        [
+          "tworow",
+          "KAFAS_CGOOD",
+          "Last accepted ID / Code / X / Y"
+        ],
+        [
+          "tworow",
+          "KAFAS_NID",
+          "BMW Foresight"
+        ],
+        [
+          "tworow",
+          "KAFAS_NLINK",
+          "Config / Proxy / Subscription / Provider / Callback"
+        ],
+        [
+          "tworow",
+          "KAFAS_NRX",
+          "Accepted / Rejected / Decode errors"
+        ],
+        [
+          "tworow",
+          "KAFAS_NTRY",
+          "Attempts / Retries / Subscriptions"
+        ],
+        [
+          "tworow",
+          "KAFAS_NUTC",
+          "Connected / Provider change (UTC)"
+        ],
+        [
+          "tworow",
+          "KAFAS_NERR",
+          "Connection / Subscription / Read error"
+        ],
+        [
+          "tworow",
+          "KAFAS_NGOOD",
+          "Last accepted code / Initial read"
+        ]
+      ]
+    },
+    {
+      "name": "TOTALS",
+      "kind": "menu",
+      "title": "Lifetime Statistics",
+      "repoLink": false,
+      "items": [
+        [
+          "tworow",
+          "KAFAS_TOTAL",
+          "Camera / BMW / Alerts"
+        ],
+        [
+          "tworow",
+          "KAFAS_TOTAL_camera",
+          "Front camera"
+        ],
+        [
+          "tworow",
+          "KAFAS_TOTAL_native",
+          "BMW Foresight"
+        ],
+        [
+          "button",
+          "BTN_CLEAR_STATS",
+          "Reset Diagnostic Statistics"
+        ]
+      ]
+    },
+    {
+      "name": "CLEAR_STATS",
+      "kind": "menu",
+      "title": "Reset Diagnostic Statistics",
+      "repoLink": false,
+      "items": [
+        [
+          "button",
+          "BTN_CONFIRM_STATS",
+          "Confirm statistics reset"
+        ]
+      ]
     }
   ],
   "settings": [

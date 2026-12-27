@@ -660,6 +660,9 @@ def build(app_id, language='en', omit_sdk=False):
                 os.remove(ufp)
     rt_spec = {k: spec_en.get(k) for k in ('id', 'title', 'version', 'screens', 'settings', 'config', 'startWidget')}
     rt_spec['stateIds'] = state_ids
+    # The Store tarball contains source/ only, without the .mgu's outer meta.json.
+    rt_spec['optional'] = {i: f['_optional'] for i, f in spec.get('signals', {}).items()
+                           if isinstance(f, dict) and f.get('_optional')}
     json.dump(rt_spec, open(os.path.join(src, 'javascript', 'kit', 'app-spec.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
     rhmi_static = {k: v for k, v in strings_en.items() if not k.startswith('SID_CN_DYNAMIC_') and k != 'SID_APP_LANG_DETECT'}
     json.dump(rhmi_static, open(os.path.join(src, 'javascript', 'kit', 'rhmi-strings.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
@@ -749,7 +752,7 @@ def build(app_id, language='en', omit_sdk=False):
     meta = {'id': app_id, 'version': ver, 'title': spec['title'], 'native': NATIVE, 'kit': 1}
     # app.json signals with "_optional": "<what the app loses>": a unit without that interface
     # still installs the app, without it (deploy/mgu-app-install.sh says what is missing)
-    optional = {i: f['_optional'] for i, f in spec.get('signals', {}).items() if isinstance(f, dict) and f.get('_optional')}
+    optional = rt_spec['optional']
     if optional:
         meta['optional'] = optional
     json.dump(meta, open(os.path.join(stage, 'meta.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
