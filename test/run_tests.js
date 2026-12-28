@@ -1031,7 +1031,7 @@ function inBox(x, y, box) {
             await hu.ctx.background.lights.diagnostics.writing;
             const report = JSON.parse(fs.readFileSync(path.join(dataDir, 'kafas-diagnostics.json'), 'utf8'));
             assert.strictEqual(report.summary.sources.camera.count, 0);
-            assert.strictEqual(report.summary.sources.camera.status, 'Missing configuration');
+            assert.strictEqual(report.summary.sources.camera.status, 'Proxy failed');
             let picture;
             hu.ui._image = (name, cv) => { if (name === 'KAFAS_REPORT_GFX') picture = cv; };
             for (const kind of ['RECORDING', 'LIVE', 'EXPORT', 'PREVIOUS', 'CONNECTION', 'CAMERA']) {

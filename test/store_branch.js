@@ -22,6 +22,11 @@ try {
     const artifact = path.join(tmp, fill(entry.build.output));
     assert.strictEqual(path.basename(artifact), spec.id + '@' + spec.version + '.tgz');
     verifyPackage(path.join(tmp, 'dist', spec.id), artifact, spec, true);
+    const catalog = path.join(tmp, 'missing-camera.json');
+    fs.writeFileSync(catalog, JSON.stringify({ interfaces: { unrelated: {} } }));
+    assert.throws(() => execFileSync('python3', [entry.build.python, ...entry.build.args.map(fill)], {
+        cwd: tmp, stdio: 'pipe', env: { PATH: process.env.PATH, MGU_SOMEIP_CATALOG: catalog }
+    }), /Unit catalog cannot provide Green Light Alert interface/);
     console.log('PASS MGU Store branch build', path.basename(artifact));
 } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

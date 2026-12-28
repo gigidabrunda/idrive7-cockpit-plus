@@ -57,6 +57,25 @@ async function run() {
     assert.strictEqual(renderer.mapCr.layers.get(renderer._maskRef).kind, 'effect');
     assert(renderer.cr.layers.size > 1, 'widgets must be present for the stacking regression');
 
+    const { KafasDiagnostics } = require('../dist/id7_cockpit_plus/source/javascript/kafas_diagnostics');
+    const diag = new KafasDiagnostics({ settings: {} }, {});
+    diag.start({});
+    const map = renderer.mapCr, mask = renderer._maskRef;
+    Object.assign(settings, { lightEnabled: true, lightClusterShow: true, lightHudShow: true, infoEnabled: true });
+    model.light = 'green';
+    model.lightGo = true;
+    draw();
+    const shown = key => renderer.layers[key] && renderer.layers[key].lightState === 'shown';
+    await until('both light layers', () => shown('lightCluster') && shown('lightHud'));
+    diag.rendered(renderer, model, now);
+    assert(diag.output.fullViewOverlay && diag.output.hud && diag.output.hosted);
+    assert.strictEqual(diag.renderAt, now);
+    assert.strictEqual(renderer.mapCr, map);
+    assert.strictEqual(renderer._maskRef, mask);
+    assert(renderer._speedGpu.visible);
+    assert.strictEqual(renderer.cr.layers.get(renderer.layers.lightCluster.ref).opts.z, 14);
+    assert.strictEqual(map.layers.get(mask).opts.z, -1000);
+
     // An overlay between the mask and widgets used to push video ABOVE the mask.
     other.on('refused', (op, ref, reason) => { throw Error(op + ' ' + ref + ' ' + reason); });
     other.connect();
@@ -81,11 +100,19 @@ async function run() {
     await until('mask disconnect', () => !renderer.mapCr);
     assert.strictEqual(draw().showClusterSpeed, false);
     assert.notStrictEqual(renderer.mapCr, old);
+    assert(shown('lightCluster'));
     await until('fresh mask and host', () => renderer.isMapHostedLive());
     assert.strictEqual(draw().showClusterSpeed, true);
     settings.mapHostMode = 'native';
     assert.strictEqual(draw().showClusterSpeed, false);
     await until('release', () => !host.into);
+    assert(shown('lightCluster') && shown('lightHud'));
+    model.light = null;
+    model.lightGo = false;
+    draw();
+    assert(!renderer.layers.lightCluster && !renderer.layers.lightHud.visible);
+    diag.rendered(renderer, model, now);
+    assert(!diag.output.fullViewOverlay && !diag.output.hud && !diag.output.cluster);
     assert.deepStrictEqual(renderer.refused, []);
     console.log('PASS upstream FullView host, arbitration, reconnect and release');
 }

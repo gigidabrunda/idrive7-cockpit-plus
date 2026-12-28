@@ -2,7 +2,7 @@
   "id": "id7_cockpit_plus",
   "title": "Cockpit+",
   "description": "Cockpit+ for BMW iDrive 7 (KOMBI4 + HUD): calibrated KOMBI4 bezel SDF FullView with 340/7 halo & custom fade width, symmetric Center Small Map (0x203), Pure Stock 0x100+0x200 mode, smooth BC card cycling, raised 5AU turn card & ETA pill, and bold HUD navigation",
-  "version": "0.9.36",
+  "version": "0.9.37",
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "idrive7-cockpit-plus",
@@ -21,7 +21,8 @@
     "- jpeg_decoder.js (jpeg-js 0.4.4): Apache-2.0 / BSD-3-Clause",
     "- kit/fonts/{bold,gear,label,light,num}.json: Ubuntu Font Licence 1.0 (LICENSE-UbuntuFont.txt)",
     "- latin_auto.pack, kit/fonts/cjk.json & cjk_gothic.pack: Noto Sans & Noto Sans CJK (SC/JP/TC/KR), SIL Open Font License 1.1 (LICENSE-NotoSansCJK.txt)",
-    "- green_light.js and Info Bar design adapted from TheoneLT83/Cluster-apps (Robert Nisipeanu, robertn_waze_cluster, GPL-3.0-or-later, used under GPLv3). Gong protocol reference: alexp50/bmw-apps (MIT)."
+    "- road_*.js: Raslin777, MIT (LICENSE-road-sight.txt). Map data © OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright).",
+    "- green_light.js, light_map.js and Info Bar design from TheoneLT83/Cluster-apps (Robert Nisipeanu, robertn_waze_cluster, GPL-3.0-or-later, used under GPLv3). Gong protocol reference: alexp50/bmw-apps (MIT)."
   ],
   "repoTitle": "GitHub Repository",
   "repoLink": "github.com/gigidabrunda/idrive7-cockpit-plus",
@@ -262,6 +263,24 @@
       "_broadcasts": [
         "sendTasuResponse"
       ]
+    },
+    "de.bmw.infotainment.navigation.positioning.Positioning": {
+      "_instances": "Main_Instance",
+      "_optional": "Green Light Alert map validation",
+      "currentLocation": "s",
+      "rawPositionData": "s"
+    },
+    "de.bmw.infotainment.navigation.PositioningCAN": {
+      "_instances": "1",
+      "_optional": "Green Light Alert map validation",
+      "statusGpsPosition": "s",
+      "statusGpsPositionExtension": "s"
+    },
+    "de.bmw.infotainment.GPSData": {
+      "_instances": "1",
+      "_optional": "Green Light Alert map validation",
+      "GPSPositionCAN": "s",
+      "GPSPositionExtendedCAN": "s"
     },
     "de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl": {
       "_optional": "Green Light Alert",
@@ -826,6 +845,16 @@
           "tworow",
           "KAFAS_ALERT",
           "Detector alert"
+        ],
+        [
+          "tworow",
+          "KAFAS_OUTPUT",
+          "GO / Cluster / HUD / Map mode"
+        ],
+        [
+          "tworow",
+          "KAFAS_SELECTION",
+          "Selected code / Score / Map"
         ],
         [
           "tworow",

@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('assert');
-const { Detector, GreenLight } = require('../apps/id7_cockpit_plus/green_light');
+const { GreenLight: Detector, foresightColour } = require('../apps/id7_cockpit_plus/green_light');
+const { GreenLight } = require('../apps/id7_cockpit_plus/light_service');
 const { slots, readings } = require('../apps/id7_cockpit_plus/info_bar');
 const { place } = require('../apps/id7_cockpit_plus/optional_widgets');
 const { OverlayRenderer } = require('../apps/id7_cockpit_plus/overlay_renderer');
@@ -15,11 +16,19 @@ function settings(extra) {
 function fixture(mode) {
     let count = 0;
     const s = settings({ lightProfile: mode });
-    const d = new Detector(s, () => count++);
-    const cam = (t, code, extra) => d.camera(Object.assign({ trafficLightID: 6, trafficLightArrow: 0,
-        trafficLightPositionX: 18, trafficLightPositionY: -0.5, trafficLightColor: code }, extra), t, 0);
-    const native = (t, value) => d.native({ dispForesightEvent: { value } }, t, 0);
-    return { s, d, cam, native, count: () => count };
+    let now = 0, speed = 0;
+    const d = new Detector({ speed: () => speed, now: () => now, codes: () => mode,
+        learned: { get: () => s.get('_lightCodes'), set: v => s.set('_lightCodes', v) },
+        log: { info() {}, warn() {} } });
+    d.on('show', v => { if (v && v.go) count++; });
+    const tick = (t, kmh) => { now = t; speed = kmh; d.tick(); };
+    const cam = (t, code, extra) => {
+        now = t; speed = 0;
+        d.camera(Object.assign({ trafficLightID: 6, trafficLightArrow: 0,
+            trafficLightPositionX: 18, trafficLightPositionY: -0.5, trafficLightColor: code }, extra));
+    };
+    const native = (t, value) => { now = t; d.light(foresightColour({ value })); };
+    return { s, d, cam, native, tick, count: () => count };
 }
 module.exports = async function run(test) {
     await test('Info Bar order, stale inputs, power, wheels and four-slot cap', () => {
@@ -47,21 +56,21 @@ module.exports = async function run(test) {
         assert.deepStrictEqual(labels({ vehicleType: 'phev' }), []);
     });
     await test('Native foresight confirmation, duplicate suppression and dismissal', () => {
-        const { d, native, count } = fixture('auto');
+        const { d, tick, native, count } = fixture('auto');
         native(0, 'AMPEL_ROT'); native(350, 12);
-        assert.strictEqual(d.shown, 'red');
+        assert.strictEqual(d.shown().colour, 'red');
         native(450, 13); native(800, 13);
-        assert.strictEqual(d.shown, 'yellow');
+        assert.strictEqual(d.shown().colour, 'redyellow');
         native(900, 15);
-        assert.strictEqual(count(), 0);
+        assert.strictEqual(count(), 1);
         native(1200, 'AMPEL_GRUEN');
-        assert.strictEqual(d.shown, 'green');
+        assert.strictEqual(d.shown().colour, 'green');
         for (let t = 1600; t <= 5200; t += 400) native(t, 15);
-        assert.strictEqual(d.shown, null);
+        assert.deepStrictEqual(d.shown(), { colour: 'green', go: false });
         native(5300, 12); native(5600, 12); native(5900, 15); native(6300, 15);
         assert.strictEqual(count(), 1);
-        d.tick(6500, null);
-        assert.strictEqual(d.shown, null);
+        tick(6500, null);
+        assert.strictEqual(d.shown(), null);
     });
     await test('Camera profiles A/B, ambiguous objects, arrows, stale and unconfirmed signals', () => {
         for (const mode of ['a', 'b']) {
@@ -69,34 +78,34 @@ module.exports = async function run(test) {
             for (const invalid of [null, { trafficLightID: 8 }, { trafficLightID: undefined },
                 { trafficLightArrow: 1 }, { trafficLightPositionY: 5 }, { trafficLightPositionX: 40 },
                 { trafficLightColor: 15 }, { qualityRecognitionTrafficLight: 0 }]) {
-                const { d, cam, count } = fixture(mode);
-                d.tick(0, 30);
+                const { d, tick, cam, count } = fixture(mode);
+                tick(0, 30);
                 cam(50, red); cam(400, red);
                 cam(500, green, invalid);
                 cam(850, green);
-                assert.strictEqual(count(), invalid ? 0 : 1);
-                d.tick(900, 5);
-                assert.strictEqual(d.shown, null);
+                assert.strictEqual(count(), invalid && (invalid.trafficLightColor === 15 || Object.prototype.hasOwnProperty.call(invalid, 'trafficLightID')) ? 0 : 1);
+                tick(900, 11);
+                assert.strictEqual(d.shown(), null);
             }
-            const { d, cam, count } = fixture(mode);
+            const { d, tick, cam, count } = fixture(mode);
             cam(0, red); cam(350, red); cam(500, green); cam(850, green);
-            d.tick(900, 30);
+            tick(900, 30);
             cam(1000, red); cam(1400, red); cam(3000, green); cam(3350, green);
-            assert.strictEqual(count(), 0);
+            assert.strictEqual(count(), 1);
         }
     });
     await test('Camera learning requires two stopped departures and persists only confirmed codes', () => {
-        const { d, cam, s, count } = fixture('auto');
-        d.tick(0, 20);
+        const { d, tick, cam, s, count } = fixture('auto');
+        tick(0, 20);
         for (const start of [100, 10100]) {
             for (let i = 0; i <= 4000; i += 400) cam(start + i, 0);
             cam(start + 4400, 1); cam(start + 4800, 1);
             cam(start + 5200, 2); cam(start + 5600, 2);
-            d.tick(start + 5700, 2);
-            d.tick(start + 5800, 6);
+            tick(start + 5700, 2);
+            tick(start + 5800, 6);
             if (start === 100) assert(!s.get('_lightCodes'));
         }
-        assert.deepStrictEqual(s.get('_lightCodes'), { red: 0, yellow: 1, green: 2 });
+        assert.deepStrictEqual(s.get('_lightCodes'), { red: [0], yellow: [1], green: 2 });
         assert.strictEqual(count(), 0);
         cam(20000, 0); cam(20400, 0); cam(20800, 2); cam(21200, 2);
         assert.strictEqual(count(), 1);
@@ -106,8 +115,9 @@ module.exports = async function run(test) {
         const hub = { live: { speedKmh: 0, stage: 'P' }, sampleTimes: { speedKmh: Date.now() } };
         let opens = 0, calls = 0, drops = 0;
         const fields = [{ n: 'type', t: 'Enum', e: { SAMPLE_GONG: 16 } }, { n: 'duration', t: 'Enum', e: { SINGLE: 0 } }];
-        const ctx = { settings: s, log: { warn() {} }, signals: {
-            proxy: async iface => { opens++; if (/Camera/.test(iface)) throw Error('absent'); return { shutdown() { drops++; } }; },
+        const ctx = { settings: s, log: { info() {}, warn() {} }, signals: {
+            watch: async () => { opens++; return { shutdown() { drops++; } }; },
+            proxy: async iface => { if (/Positioning|GPSData/.test(iface)) throw Error('no position'); opens++; if (/Camera/.test(iface)) throw Error('absent'); return { shutdown() { drops++; } }; },
             on: async () => {}, loadConfig: () => ({ methods: { requestGong: { schema: { e: fields } } } }),
             call: async (p, method, args) => {
                 assert.strictEqual(method, 'requestGong');
@@ -121,14 +131,15 @@ module.exports = async function run(test) {
         assert.strictEqual(opens, 0);
         s.set('lightEnabled', true);
         g.update(Date.now()); g.update(Date.now());
-        assert.strictEqual(opens, 2);
+        await g.ready;
+        assert.strictEqual(opens, 3);
         assert(await g.gong(true));
         fields[0].e.SAMPLE_GONG = 99;
         assert.strictEqual(await g.gong(true), false);
         assert.strictEqual(calls, 1);
         s.set('lightEnabled', false);
         g.update(Date.now());
-        await Promise.resolve();
+        await g.closing;
         assert.strictEqual(drops, 2);
     });
     await test('Info Bar avoids Turn Card and ETA, including no free pocket', () => {
@@ -173,40 +184,20 @@ module.exports = async function run(test) {
         t.navRouteActive = false;
         s.mapHostMode = 'native';
         render();
-        assert(!r.layers.info && !r.layers.lightCluster && r.layers.lightHud.visible);
+        assert(!r.layers.info && r.layers.lightCluster.visible && r.layers.lightHud.visible);
         s.lightEnabled = false;
         render();
         assert(!r.layers.lightHud);
         r.close();
     });
-    await test('No cross-source transition or late alert on missing speed or service shutdown', async () => {
-        const handlers = {};
-        const s = settings({ lightEnabled: true, lightProfile: 'a' });
-        const hub = { live: { speedKmh: 0, stage: 'D' }, sampleTimes: { speedKmh: Date.now() } };
-        const ctx = { settings: s, log: { warn() {} }, signals: {
-            proxy: async () => ({ shutdown() {} }),
-            on: async (p, name, handler) => { handlers[name] = handler; },
-        } };
-        const service = new GreenLight(ctx, hub);
-        service.update(Date.now());
-        await Promise.resolve();
-        const d = service.detector;
-        d.tick(0, 10);
-        const obj = { trafficLightID: 1, trafficLightColor: 1, trafficLightArrow: 0,
-            trafficLightPositionX: 18, trafficLightPositionY: 0 };
-        d.camera(obj, 10, 0); d.camera(obj, 350, 0);
-        d.native({ dispForesightEvent: 15 }, 500, 0);
-        d.native({ dispForesightEvent: 15 }, 900, 0);
-        assert.strictEqual(d.shown, null);
-        handlers.displayForesight({ dispForesightEvent: 12 });
-        assert(d.track);
-        hub.sampleTimes.speedKmh = Date.now() - 2000;
-        handlers.displayForesight({ dispForesightEvent: 15 });
-        assert.strictEqual(d.track, null);
-        service.stop();
-        hub.sampleTimes.speedKmh = Date.now();
-        handlers.RecognitionTrafficLightCamera(obj);
-        assert.strictEqual(d.track, null);
+    await test('Cross-source red memory and missing speed', () => {
+        const { tick, cam, native, count } = fixture('a');
+        tick(0, 20);
+        cam(100, 1); cam(500, 1); native(600, 18);
+        assert.strictEqual(count(), 1);
+        tick(11000, null); native(11100, 12); native(11200, 15);
+        tick(12000, 0);
+        assert.strictEqual(count(), 1);
     });
     await test('Optional layers reuse pixels until reconnect, then yield to calls and lock', () => {
         const uploads = {};

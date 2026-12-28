@@ -1,4 +1,46 @@
-# KAFAS source and package audit for 0.9.34
+# Green Light Alert audit for experimental 0.9.37
+
+Compared [Cockpit+ 0.9.36](https://github.com/gigidabrunda/idrive7-cockpit-plus/commit/0652d1786b2db073d86d869ea22617e3c031a33b) with [Cluster Functions 0.14.1](https://github.com/TheoneLT83/Cluster-apps/tree/97f1a1dbafda240d0a634e6a395228147c339dad/apps/robertn_waze_cluster). The older audit below describes 0.9.34 and does not define the new behavior.
+
+## Source and integration
+
+The port copies Robert Nisipeanu’s green_light.js and light_map.js under GPL-3.0-or-later, using the GPLv3 option for this GPL-3.0-only app. The six Road Sight modules (collector, flatten, mapstore, osm, position and services) retain Raslin777’s MIT headers and LICENSE-road-sight.txt. The package includes these notices and OpenStreetMap attribution. No map tiles ship with the app.
+
+| Area | 0.9.36 | 0.9.37 |
+| --- | --- | --- |
+| Speed | Drive, fresh speed under 1 km/h, zero for automatic Gong | Real Vehicle2.statusCarSpeed2 at 1/64 km/h per unit, invalid 65535 ignored, shared with SignalHub. No gear or one-second timeout. Known speed at most 10 km/h for display and GO. Camera requires prior movement above 3 km/h. Ten seconds over threshold or without speed forgets the light. |
+| Geometry | Stable integer ID 0–254, one candidate, no jumps over 3 m longitudinal or 1 m lateral, 0.5–80 m ahead and 2.5 m lateral | One-second object cache, missing ID keyed as −1. Placed when X is over 0.5 through 150 m and absolute Y at most 60 m. Within 12 m laterally minimize absolute Y plus 0.02 X plus 100 for arrows. Plain includes missing, 0 and 255. No quality gate. Without placed objects prefer the latest lit report, then latest report. Unplaced green resists mixed reports for 1.5 s. |
+| BMW | Prefer fresh BMW, disallow mixed sources, repeat reports, discard 17/18, disarm on long yellow | 12 red, 13 red-yellow, 14 yellow, 15–18 green. Immediate, shared memory in arrival order. Red and red-yellow arm for 120 s. Green can display without GO. |
+| Timing | One-second track freshness, confirmation on both sources, display duration used in detector | Camera confirmation after at least 300 ms with reports no more than 5 s apart. Hold camera 5 s and BMW 120 s. GO lasts 4 s with 10 s quiet. Upstream 500 ms timer plus event handling. Visual duration is independent. |
+| Mapping | Hardcoded red lists, whole-sequence votes and restricted green codes | A green 3 and off 0/15, B green 2 and off 15. Other lit codes infer red. Unknown Auto excludes 0/2/3/15. Code 15 removes an object. Eight recent runs, up to 2 s between matching reports, 4 s stop below 1 km/h, departure above 3, latest run within 1.5 s, optional intermediate up to 3.5 s. Independent two-vote leads persist. |
+| Map | No local collector | Upstream held position members and local map store. Explicit false vetoes camera confirmation and learning. Missing position, heading or tile gives unknown. Position expires after 5 s, answer reused for 4 s. No Road page or online tile downloader. Equivalent data includes identical map coverage. |
+
+The two light interfaces remain instance 1. The previous connection manager opened independent proxies, treated a getter as diagnostic only, polled availability and rebuilt connections on loss or gaps. The detector now awaits TrafficSignDisplayControl.watch for displayForesight (s), registers availability before subscription, and processes installed getter results with a 3000 ms timeout. An initial availability callback and isAvailable can each cause a read. Next come TrafficLightRecognitionFrontCameraLegacy proxy, RecognitionTrafficLightCamera broadcast and availability, then IGPCommand.requestGong. No camera getter, second listener or independent retry clock. Provider transitions keep the same watchers. Opt-in watch observations expose swallowed failures.
+
+Cockpit+ keeps its shared native queue, master and feature switches, lock cleanup, manual reconnect, optional sound and silent diagnostics. Disabling releases proxies and a subsequent enable opens a fresh session. Upstream stops the timer and retains watches. Profile changes use the dynamic code selector. The Park-only Gong test keeps symbolic schema checks. Automatic Gong uses upstream numeric arguments when enabled. Upstream HUD and map alert layers are replaced by Cockpit+ panel and HUD layers at z 14, separate from the FullView mask socket at z −1000. Display target, call, navigation, priority alert and placement rules still apply. Native allows the enabled light without requesting a map host.
+
+## Verification
+
+Run from the project root with CLUSTER_REF pointing to a checkout of the pinned reference.
+
+```sh
+npm run build:stub
+REQUIRE_DIST=1 npm test
+node test/upstream_green_light.js "$CLUSTER_REF"
+node test/green_differential.js "$CLUSTER_REF"
+node test/store_branch.js
+node test/upstream_contract.js /path/to/idrive-apps
+node test/upstream_host.js /path/to/idrive-apps/native/cluster-render/build/host/host_service
+python3 test/kafas_qr.py
+```
+
+The 54 upstream checks use original HUD and Roads fixtures and local detector and map files. The differential runner compares the packaged adapter with a separate reference instance at every step. Offline CI pins the detector digest. Former tests expecting single-ID rejection, a gear gate, isolated getter results, timer-based retries, per-source red memory and mandatory Native light suppression now check upstream outcomes or the explicit Native overlay exception. The host without a SOME/IP module reports proxy failure before config lookup. The packaged binding test injects getter, provider and subscription failures separately.
+
+A unit catalog can trim optional signals. The build now rejects a partial light manifest. Check the reported service if a Store build fails. Platform permissions match the reference. BMW generates per-unit interface JSON during installation. Only vehicle tests can confirm catalog support, availability, callback cadence, actual light selection, sound, sleep behavior and physical layer visibility. See [the field guide](kafas.md).
+
+---
+
+## Historical KAFAS source and package audit for 0.9.34
 
 ## Evidence
 

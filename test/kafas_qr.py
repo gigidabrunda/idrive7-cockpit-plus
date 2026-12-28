@@ -14,10 +14,10 @@ const { summarize, drawReport } = require(base + 'kafas_report');
 const { Canvas } = require(base + 'kit/canvas');
 const { Recorder, play } = require(base + 'kit/record');
 const { KafasDiagnostics } = require(base + 'kafas_diagnostics');
-const { Detector } = require(base + 'green_light');
+const { GreenLight } = require(base + 'green_light');
 const settings = { get: k => k === 'lightProfile' ? 'auto' : null };
 const d = new KafasDiagnostics({ settings }, { live: { stage: 'D' }, sampleTimes: {} });
-d.start(new Detector(settings, () => {}));
+d.start(new GreenLight({}));
 const t = d.since + 600000;
 const c = d.sources.camera;
 Object.assign(c, { subscribed: true, proxy: true, config: true, available: true, callback: 'Active',

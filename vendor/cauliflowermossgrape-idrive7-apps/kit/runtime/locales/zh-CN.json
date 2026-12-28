@@ -542,6 +542,8 @@
   "Learning progress": "学习进度",
   "Candidate red / Yellow / Green": "候选 红 / 黄 / 绿",
   "Current signal": "当前信号",
+  "GO / Cluster / HUD / Map mode": "GO / 仪表 / HUD / 地图模式",
+  "Selected code / Score / Map": "选中代码 / 评分 / 地图",
   "Detector alert": "检测提醒",
   "Last camera rejection": "上次摄像头忽略原因",
   "Last BMW rejection": "上次 BMW 忽略原因",

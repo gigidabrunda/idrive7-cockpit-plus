@@ -117,6 +117,29 @@ function testFullViewRetry() {
   } finally { close(); }
 }
 
+function testLightDuringRecovery() {
+  const { r, model, close } = fullviewHarness();
+  const settings = { mapHostMode: 'fullview_dials', lightEnabled: true, lightClusterShow: true, lightHudShow: true };
+  model.light = 'green';
+  model.lightGo = true;
+  let t = 2000;
+  try {
+    for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
+      r.render(model, settings, t);
+      r.mapCr.emit('layer', r._maskRef, 'error', 'refused');
+      assert.strictEqual(r._retryHostAt, t + delay);
+      t += delay;
+      r.render(model, settings, t - 1);
+      assert(!r.mapCr && r.layers.lightCluster.visible && r.layers.lightHud.visible);
+    }
+    r.render(model, { ...settings, mapHostMode: 'native' }, t);
+    assert.strictEqual(r._hostRetryDelay, 1000);
+    assert(r.layers.lightCluster.visible);
+    r.render(model, settings, t + 1);
+    assert(r.mapCr && r.layers.lightCluster.visible);
+  } finally { close(); }
+}
+
 function testStatusLoss() {
   const { r, model, wazeStatusPath, close } = fullviewHarness();
   const show = () => fs.writeFileSync(wazeStatusPath, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
@@ -325,6 +348,15 @@ function testClusterWidgetPlateToggles() {
     return n;
   }
 
+  const defaults = Object.fromEntries(require('../apps/id7_cockpit_plus/app.json').settings.map(s => [s.key, s.default]));
+  r.render({ ...model, light: 'green', lightGo: true }, { ...defaults, lightEnabled: true,
+    lightClusterShow: true, infoEnabled: true, clusterSpeedOverlay: 'on' }, 1999);
+  assert(r.layers.guidance_turn_card.visible && r.layers.info.visible && r.layers.lightCluster.visible);
+  for (const name of ['guidance_turn_card', 'info']) {
+    const a = r.layers[name].rect, b = r.layers.lightCluster.rect;
+    assert(a.y + a.h <= b.y || b.y + b.h <= a.y);
+  }
+
   // 1. Default plate configuration: speed frameless, nav widgets light translucent glass ('glass_light', neutral RGB)
   r.render(model, { enabled: true, mapHostMode: 'fullview_dials', clusterSpeedOverlay: 'on' }, 2000);
   assert.strictEqual(r.layers.guidance_turn_card.visible, true, 'turn card must read maneuver from hn.show when hn.guide is provider string');
@@ -490,6 +522,7 @@ function main() {
     testOverlayRendererFullviewMapHost,
     testFullViewOwnershipAndSpeed,
     testFullViewRetry,
+    testLightDuringRecovery,
     testStatusLoss,
     testClusterWidgetPlateToggles,
     testSimplifiedChineseLocaleAndPackage

@@ -1440,8 +1440,18 @@ class OverlayRenderer {
             const keys = Object.keys(this.layers);
             for (let i = 0; i < keys.length; i++) {
                 this.layers[keys[i]].prevBuf = null;
+                if (keys[i] === 'lightCluster' || keys[i] === 'lightHud') this.layers[keys[i]].lightState = null;
             }
             this.log.info('cluster-render ready (panelSlot=' + this.slotStatus.panelSlot + ', canPanel=' + this.canUsePanel() + ', hostLayers=' + this.crHostLayers + ', hostMask=' + this.crHostMask + ', texts=' + this.crTexts + ')');
+        });
+        cr.on('layer', (ref, state, reason) => {
+            for (const name of ['lightCluster', 'lightHud']) {
+                const layer = this.layers[name];
+                if (layer && layer.ref === ref) {
+                    layer.lightState = state;
+                    layer.lightReason = reason;
+                }
+            }
         });
         cr.on('host', (target, ev) => {
             if (target !== 'map') return;
@@ -2492,6 +2502,7 @@ class OverlayRenderer {
         }
 
         renderWidgets(this, model, s, now, {
+            nativeLight: nativePanelReleased && canPanel && wantCluster && !phoneCallYield && !model.locked && !activeAlert,
             panel: panelAllowed && !model.locked && !activeAlert,
             hud: showHud && !routeOn && !model.locked && !activeAlert && !wocHudOn && !miniMapOn && !fallbackNavOn,
             base: layoutState.widgets.guidance_turn_card || TURN_CARD_BASE,

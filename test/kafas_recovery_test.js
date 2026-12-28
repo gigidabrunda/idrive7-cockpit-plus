@@ -3,7 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { GreenLight } = require('../apps/id7_cockpit_plus/green_light');
+const { GreenLight } = require('../apps/id7_cockpit_plus/light_service');
 const { CAMERA, FORESIGHT } = require('../apps/id7_cockpit_plus/kafas_connection');
 const { explanation } = require('../apps/id7_cockpit_plus/kafas_diagnostics');
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -14,19 +14,22 @@ async function replay(run, dir) {
     Date.now = () => t;
     const values = { lightEnabled: true, lightProfile: 'a' };
     const hub = { live: { stage: 'D', speedKmh: 8 }, sampleTimes: {} };
-    const live = {}, fault = {}, reads = [];
+    const live = {}, fault = {};
     const signals = {
-        loadConfig(i) {
-            if (fault[i] === 'config') throw Error('missing');
-            return i === CAMERA ? { events: { RecognitionTrafficLightCamera: {} } } :
-                { fields: { displayForesight: { getter: !!fault.getter } } };
+        async watch(i, instance, handlers, log, opts) {
+            try {
+                const p = await this.proxy(i, instance);
+                await this.onAvailable(p, up => opts.observe('availability', up));
+                await this.on(p, 'displayForesight', handlers.displayForesight);
+                return p;
+            } catch (error) { return { error: String(error) }; }
         },
         async proxy(i, instance) {
+            if (/Positioning|GPSData/.test(i)) throw Error('no position');
             assert.strictEqual(instance, '1');
             if (fault[i] === 'proxy') throw Error('denied');
             assert(!live[i], 'duplicate live proxy');
-            return live[i] = { i, shutdown() { delete live[i]; }, isAvailable() { return !fault.off; },
-                getValue(field) { reads.push(field); return Promise.resolve({ dispForesightEvent: 15 }); } };
+            return live[i] = { i, shutdown() { delete live[i]; } };
         },
         async on(p, name, cb) {
             assert.strictEqual(name, p.i === CAMERA ? 'RecognitionTrafficLightCamera' : 'displayForesight');
@@ -40,7 +43,7 @@ async function replay(run, dir) {
         },
     };
     const ctx = { settings: { get: k => values[k], set: (k, v) => { values[k] = v; } },
-        log: { warn() {} }, signals, dataDir: dir, spec: { version: '0.9.34' } };
+        log: { info() {}, warn() {} }, signals, dataDir: dir, spec: { version: '0.9.34' } };
     const g = new GreenLight(ctx, hub);
     async function step(ms) {
         t += ms;
@@ -48,110 +51,56 @@ async function replay(run, dir) {
         g.update(t);
         await settle();
     }
-    try { await run({ g, diag: g.diagnostics, step, hub, live, values, fault, reads }); }
+    try { await run({ g, diag: g.diagnostics, step, hub, live, values, fault }); }
     finally {
         g.stop();
+        await g.closing;
         Date.now = now;
         await g.diagnostics.history.writing;
         assert.deepStrictEqual(Object.keys(live), []);
     }
 }
 module.exports = async function (test) {
-    await test('KAFAS independent setup failures, staggered retries, provider loss, stale callbacks and wake', () =>
-        replay(async ({ g, diag, step, live, fault, values, hub }) => {
-            fault[CAMERA] = 'config';
-            fault[FORESIGHT] = 'proxy';
-            await step(0);
-            const { camera: c, native: n } = diag.sources;
-            assert.strictEqual(c.status, 'Missing configuration');
-            assert.strictEqual(n.status, 'Proxy failed');
+    await test('KAFAS independent setup failure, no retry churn, manual reconnect and stale callbacks', () =>
+        replay(async ({ g, step, live, fault, diag }) => {
             fault[CAMERA] = 'subscribe';
-            fault[FORESIGHT] = null;
-            await step(2000);
-            assert.strictEqual(c.subscriptionError, 'Timeout');
-            assert.strictEqual(n.attempts, 1);
-            await step(750);
-            assert(n.subscribed);
-            assert.strictEqual(explanation(n, Date.now()), 'Connected, waiting for data');
-            fault[CAMERA] = null;
-            await step(3250);
-            assert(c.subscribed && c.available);
-            const old = live[CAMERA];
-            old.provider(false);
-            old.send({});
-            assert.strictEqual(c.count, 0);
-            await step(8000);
-            assert.strictEqual(c.successes, 2);
-            assert.strictEqual(n.attempts, 2);
-            await step(20000);
-            assert.strictEqual(c.successes, 2);
-            await step(31000);
-            assert.strictEqual(c.successes, 3);
-            g.reconnect(); g.reconnect();
-            await step(1);
-            assert.strictEqual(c.successes, 4);
-            hub.live.carLocked = true;
-            await step(100);
-            assert(!live[CAMERA]);
-            hub.live.carLocked = false;
-            await step(100);
-            assert(live[CAMERA]);
-            live[CAMERA].provider(false);
-            values.lightEnabled = false;
-            await step(10000);
-            assert(!live[CAMERA]);
-            values.lightEnabled = true;
-            await step(1);
-            assert(live[CAMERA]);
-        }));
-    await test('KAFAS delayed provider, getter isolation, decode exceptions and silence without churn', () =>
-        replay(async ({ g, diag, live, step, reads, fault }) => {
-            fault.off = true;
-            fault.getter = true;
             await step(0);
-            const { camera: c, native: n } = diag.sources;
-            assert.strictEqual(n.available, false);
-            fault.off = false;
-            live[FORESIGHT].provider(true);
-            live[FORESIGHT].provider(true);
-            live[CAMERA].provider(true);
-            await settle();
-            assert.deepStrictEqual(reads, ['displayForesight']);
-            assert.strictEqual(n.initial, 15);
-            assert.strictEqual(n.count, 0);
-            assert(!g.detector.track);
-            live[CAMERA].send(null);
-            live[CAMERA].send({ get trafficLightColor() { throw Error('bad enum'); } });
-            assert.deepStrictEqual([c.count, c.rejects, c.decode], [2, 2, 2]);
-            await step(12000);
-            assert.strictEqual(explanation(c, Date.now()), 'Previously receiving, now silent');
-            assert.strictEqual(c.attempts, 1);
-            fault.getter = false;
-            fault[CAMERA] = 'callback';
+            assert.strictEqual(diag.sources.camera.status, 'Subscription error');
+            const stale = live[FORESIGHT].send;
+            stale({ dispForesightEvent: 12 });
+            await step(35000);
+            assert.strictEqual(diag.sources.camera.attempts, 1);
+            delete fault[CAMERA];
             g.reconnect();
+            await g.closing;
             await step(1);
-            assert.strictEqual(reads.length, 1);
-            assert(c.subscribed && c.available && c.callback === 'Denied');
+            stale({ dispForesightEvent: 12 });
+            assert.strictEqual(diag.sources.native.count, 0);
+            assert(diag.sources.camera.subscribed);
         }));
-    await test('KAFAS remote lamp isolation, same-lane ambiguity and one confirmed alert', () =>
-        replay(async ({ live, hub, step, diag }) => {
+    await test('KAFAS delayed provider, decode failure, disconnect and silence without churn', () =>
+        replay(async ({ step, live, diag }) => {
             await step(0);
-            hub.live.speedKmh = 0;
-            async function send(code, id, y) {
-                await step(180);
-                live[CAMERA].send({ trafficLightID: id, trafficLightPositionX: 20, trafficLightPositionY: y,
-                    trafficLightColor: code, trafficLightArrow: 0, qualityRecognitionTrafficLight: 80 });
-            }
-            for (const code of [1, 3, 3]) {
-                await send(code, 1, 0);
-                await send(1, 2, 18);
-                await send(code, 1, 0);
-            }
-            assert.strictEqual(diag.alerts, 1);
+            const p = live[CAMERA], s = diag.sources.camera;
+            p.provider(true);
+            p.send({});
+            assert.strictEqual(s.count, 1);
+            assert.strictEqual(s.decode, 1);
+            p.provider(false);
+            assert.strictEqual(s.status, 'Unavailable');
+            p.provider(true);
             await step(11000);
+            assert.strictEqual(explanation(s, Date.now()), 'Previously receiving, now silent');
+            assert.strictEqual(live[CAMERA], p);
+        }));
+    await test('KAFAS selects central lamp across competing objects', () =>
+        replay(async ({ step, live, diag }) => {
+            await step(0);
             for (const code of [1, 1, 3, 3]) {
-                await send(code, 1, 0);
-                await send(1, 2, 1);
+                await step(400);
+                for (const y of [0, 1, 20]) live[CAMERA].send({ trafficLightColor: y ? 1 : code,
+                    trafficLightID: y, trafficLightPositionX: 120, trafficLightPositionY: y });
+                assert.strictEqual(diag.sources.camera.last.selected.code, code);
             }
             assert.strictEqual(diag.alerts, 1);
         }));

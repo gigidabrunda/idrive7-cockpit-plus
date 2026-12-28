@@ -9,7 +9,7 @@ const { explanation } = require('./kafas_diagnostics');
 const TITLES = { previous: 'Previous Drive', camera: 'Last Active Camera Session',
     connection: 'Connection Diagnostics', live: 'Live snapshot', recording: 'Last recording', export: 'Last export' };
 const num = v => Number.isFinite(v) ? String(v) : '--';
-const codes = c => c ? [Array.isArray(c.red) ? c.red.map(num).join(',') : num(c.red), num(c.yellow), num(c.green)].join('/') : '--';
+const codes = c => c ? [Array.isArray(c.red) ? c.red.map(num).join(',') : num(c.red), Array.isArray(c.yellow) ? c.yellow.map(num).join(',') || '--' : num(c.yellow), num(c.green)].join('/') : '--';
 const label = v => typeof v === 'string' && /^[A-Za-z0-9 .-]{1,32}$/.test(v) ? v : '--';
 
 function readReport(dir, kind) {

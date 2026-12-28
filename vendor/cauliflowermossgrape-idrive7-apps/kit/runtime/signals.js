@@ -72,6 +72,9 @@ function loadConfig(iface) {
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  */
 async function watch(iface, instance, handlers, log, opts) {
+    const observe = (event, value) => {
+        try { if (opts && opts.observe) opts.observe(event, value); } catch (_) { /* passive */ }
+    };
     const res = { iface, available: false, proxy: null, error: null, shutdown: () => Promise.resolve() };
     if (!someip) { res.error = 'someip native module not available'; return res; }
     try {
@@ -82,16 +85,22 @@ async function watch(iface, instance, handlers, log, opts) {
         const fields = Object.keys(handlers || {});
         const fetchAll = () => fields.forEach((f) => {
             if (cfg.fields && cfg.fields[f] && cfg.fields[f].getter) {
-                p.getValue(f, 3000).then((v) => handlers[f](v)).catch(() => {});
+                p.getValue(f, 3000).then((v) => {
+                    handlers[f](v);
+                    observe('initial');
+                }).catch(e => observe('readError', e));
             }
         });
         await nativeTick(() => {
-            try { return p.subscribeToAvailability((a) => { res.available = !!a; if (a) setImmediate(fetchAll); }); } catch (e) { return null; /* older binding */ }
+            try { return p.subscribeToAvailability((a) => { res.available = !!a; if (a) setImmediate(fetchAll); observe('availability', !!a); }); }
+            catch (e) { observe('callback', false); return null; /* older binding */ }
         });
+        if (opts && opts.observe) observe('registered');
         for (const f of fields) {
             try {
                 await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => { try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); } } }));
             } catch (e) {
+                observe('subscription', e);
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
         }

@@ -19,17 +19,9 @@ Open **Cluster Info Bar** or **Green Light Alert** on the main screen. The maste
 
 The bar shares the existing polling schedule. Selecting voltage, intake or transmission temperature may activate the corresponding demand flag. No additional UDS loop is used. Some change-only sources can expire while steady. EV-only readings generally remain empty on an ICE car.
 
-The default four-cell bar starts at the Turn Card reference (760, 18 on the standard layout). Toggle the Turn Card separately in **Cluster Nav & Speed Layout**. Existing visible layers, including Turn Card and ETA, take priority. The new widgets move vertically or hide if the reserved space is occupied. Both panel widgets are suppressed in Pure Stock. The HUD light uses only the upper right pocket with no active route, mini-map, Waze HUD or HUD yield. Existing smart alerts take priority. Opacity changes the plate only.
+The default four-cell bar starts at the Turn Card reference (760, 18 on the standard layout). Toggle the Turn Card separately in **Cluster Nav & Speed Layout**. Existing visible layers, including Turn Card and ETA, take priority. The new widgets move vertically or hide if the reserved space is occupied. Native mode allows the enabled light or preview while keeping the Info Bar off. The HUD light uses only the upper right pocket with no active route, mini-map, Waze HUD or HUD yield. Existing smart alerts take priority. Opacity changes the plate only.
 
-**Green Light Alert** requires fresh speed, Drive and less than 1 km/h. Visual outputs, optional red and yellow states, and automatic Gong are separate. Alert duration is a maximum of 1–8 seconds. Loss of fresh input or departure cancels it early. The displayed label describes a light and gives no instruction to proceed. A 15-second preview in Park at zero speed shows a labeled sample without sound. Test Gong requires the feature enabled, fresh zero speed and Park. A successful request does not prove audible playback.
-
-### Detection and limits
-
-- BMW display events use repeated red, yellow and green indications. Right-turn sign variants cannot trigger a green alert. Fresh BMW light indications take priority over raw objects. A transition cannot combine sources.
-- Raw camera recognition starts after driving above 3 km/h. It requires a single consistent ID, a plain lamp, usable position (0.5–80 m ahead, within 2.5 m laterally), and repeated observations at least 300 ms apart. Missing speed, report gaps over 1 s, competing plausible objects, jumps and unknown manual colors cancel tracking. A different ID clearly over 12 m to the side is ignored within upstream placement bounds. Repeat alerts are suppressed for 10 s.
-- Auto learns only after a stable red for at least 4 s, optional intermediate color, confirmed change and departure. A matching sequence must lead alternatives by two votes. Only the winning mapping persists under `_lightCodes`. Manual A uses red 1 or 2 and green 3. Manual B uses red 0 and green 2. Use manual profiles only with verified vehicle codes. Reset learning after camera or software changes.
-- The original Road page checks downloaded OpenStreetMap squares when available. Cockpit+ has no such tile store. Map validation is unavailable here. There is no last-object fallback when position is unknown. Geometry cannot establish lane relevance with certainty. Cross traffic, camera errors and undocumented firmware differences remain risks. An absent service or change-only report stream can leave the feature silent.
-- The optional IGPCommand proxy checks the installed requestGong schema for SINGLE (0) and SAMPLE_GONG (16), then sends symbolic enums and sample identifier 208. Incompatible schemas fail closed. No vehicle control or location modification is involved.
+**Green Light Alert** uses the Cluster Functions 0.14.1 detector. A steady green shows the current color. GO highlights a qualifying transition. The visual timer, display switches and optional Gong do not change detector state. The Park preview and schema-checked Test Gong are separate. Check the [field guide](kafas.md) and [detection limits](kafas-upstream-audit.md). Verify the actual signal yourself.
 
 ## Implementation and upstream sync
 
@@ -39,7 +31,7 @@ The default four-cell bar starts at the Turn Card reference (760, 18 on the stan
 | `signals.js`, `info_bar.js` in the same directory | Timestamp existing readings, share demand and format cells |
 | `media_tracker.js` | Keep a fresh accepted cover when the first player metadata repeats the same HMI title and artist. CI exposed a timing-dependent failure in the existing cover test. |
 | `green_light.js` | Detector, learning and Gong |
-| `kafas_connection.js` | Per-source subscriptions, availability and retry |
+| `light_service.js`, `kafas_connection.js` | Lifecycle, presentation and subscription diagnostics |
 | `kafas_history.js` | Automatic local summaries and lifetime counters |
 | `overlay_renderer.js`, `optional_widgets.js` | Single render hook after existing layers, placement, drawing, cached uploads and cleanup |
 | `vendor/cauliflowermossgrape-idrive7-apps/kit/runtime/locales/zh-CN.json` and `zh-TW.json` | Simplified and Traditional Chinese strings |
@@ -47,9 +39,7 @@ The default four-cell bar starts at the Turn Card reference (760, 18 on the stan
 | `test/run_tests.js`, `test/optional_widgets_test.js` | Built settings checks and regression cases |
 | `README.md`, `CHANGELOG.md`, `docs/optional-widgets.md` | Usage and validation |
 
-Keep the three new modules and recheck the render hook, manifest entries, settings prefixes, timestamp sources and translations when syncing. No workflow changes. The current upstream head `9d4670e` has a README conflict handled by the sync workflow's existing keep-fork rule. No sync or release action was dispatched. Renderer dependencies remain cluster-render 2.9.11, waze-on-cluster 2.9.8 and cockpit-fullview 1.1.0.
-
-Adapted from Robert Nisipeanu's [Cluster Functions 0.10.4](https://github.com/TheoneLT83/Cluster-apps/tree/5e570618c54e7533aba48476cd5510a1ecc3d260/apps/robertn_waze_cluster/app) (GPL-3.0-or-later, used under GPLv3). Protocol references include [alexp50's Gong request](https://github.com/alexp50/bmw-apps/blob/fa86a68652bbb6460ecd0482e66a8d9a4759ca5b/apps/green_light_alert/controller.js) and [schema checks](https://github.com/alexp50/bmw-apps/blob/fa86a68652bbb6460ecd0482e66a8d9a4759ca5b/components/cluster-light-keeper-helper/files/keeper.js) (MIT).
+The experimental branch retains cluster-render 0.11.6 and waze-on-cluster 0.21.6. See the [upstream audit](kafas-upstream-audit.md) for source and license details. The following bench notes cover the earlier widget rollout.
 
 ## Verification
 

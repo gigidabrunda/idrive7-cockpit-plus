@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.37 (experimental)
+
+- Ported Cluster Functions 0.14.1 Green Light Alert, including BMW getter handling, camera scoring, shared red memory, per-color learning and the local map check. See [the comparison](docs/kafas-upstream-audit.md).
+- Kept the cluster and HUD controls, preview, optional Gong and offline reports. GO highlights a transition. A steady green alone can appear without a previous red.
+- Added candidate, map and renderer diagnostics. Enabled the light overlay in Native mode without starting a map host. FullView and its native versions are unchanged.
+- The Store build reports an error if a unit catalog would remove a Green Light Alert interface. Hardware support remains unverified.
+
 ## 0.9.36 (experimental)
 
 - FullView retries rejected mask and map requests after 1 second, doubling the delay up to 30 seconds. The main screen shows a temporary warning until recovery. Switching out of FullView clears the delay.

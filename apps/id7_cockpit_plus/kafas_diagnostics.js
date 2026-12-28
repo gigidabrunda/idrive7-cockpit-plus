@@ -8,6 +8,9 @@ const fresh = (now, at) => Number.isFinite(at) && now >= at && now - at <= 1000;
 const number = n => Number.isFinite(n) ? n : null;
 const display = n => n === null || n === undefined ? '--' : String(n);
 const { CAMERA, FORESIGHT } = require('./kafas_connection');
+const { num, foresightColour, RED_KEEP_MS, CAM_MIX_MS } = require('./green_light');
+const events = { AMPEL_ROT: 12, AMPEL_ROT_GELB: 13, AMPEL_GELB: 14, AMPEL_GRUEN: 15, AMPEL_GRUEN_PULSIEREND: 16,
+    AMPEL_GRUEN_SCHILD_RECHTS_OBEN: 17, AMPEL_GRUEN_SCHILD_RECHTS_UNTEN: 18 };
 const { History } = require('./kafas_history');
 const source = (status, iface) => ({ status, iface, instance: '1', config: null, available: null,
     proxy: false, subscribed: false, callback: 'Unknown', attempts: 0, retries: 0, errors: 0, successes: 0,
@@ -48,6 +51,7 @@ class KafasDiagnostics {
     }
     start(detector) {
         this.detector = detector;
+        this.emitted = this.output = this.renderAt = null;
         this.history.base = this.history.data.total;
         this.since = Date.now();
         this.nextSave = this.since + 60000;
@@ -77,23 +81,69 @@ class KafasDiagnostics {
             this.history.save(this.snapshot(t), parked);
         }
     }
-    breakStream(key) {
-        if (key === 'camera') this.objects.clear();
-        this.sources[key].current = false;
-        this.sources[key].last = null;
+    rendered(renderer, model, now) {
+        if (!this.detector) return;
+        const status = key => {
+            const layer = renderer.layers[key];
+            if (!renderer.ready) return 'Disconnected';
+            if (!layer || !layer.visible) return 'Hidden';
+            if (!layer.prevBuf) return 'No pixels';
+            return layer.lightState || 'Submitted';
+        };
+        const reason = key => renderer.layers[key] && renderer.layers[key].lightReason;
+        const clusterStatus = status('lightCluster'), hudStatus = status('lightHud');
+        const cluster = clusterStatus === 'shown', hud = hudStatus === 'shown';
+        const mode = renderer.hostModeActive, full = mode === 'fullview_dials';
+        const go = !!(model.lightGo && !model.lightPreview);
+        if (go && (cluster || hud) && (!this.renderAt || this.renderAt < this.emitted)) this.renderAt = now;
+        this.output = { mode, cluster, hud, go, fullViewOverlay: full && cluster,
+            clusterStatus, hudStatus, clusterReason: reason('lightCluster'), hudReason: reason('lightHud'),
+            requestedMode: renderer.userMapMode,
+            hosted: renderer.isMapHostedLive(), retrying: !!renderer._retryHostAt };
+    }
+    observe(key, d, value, go) {
+        const s = this.sources[key], t = d.now(), v = value || {};
+        s.count++;
+        s.received = t;
+        s.current = true;
+        let raw = {}, result = null;
+        try {
+            if (key === 'native') {
+                raw.code = num(v.dispForesightEvent, events);
+                raw.colour = foresightColour(v.dispForesightEvent);
+                if (!raw.colour) result = raw.code === null ? 'Decode error' : 'Not a traffic light';
+            } else {
+                const code = num(v.trafficLightColor), selected = d.selection;
+                raw = { id: num(v.trafficLightID), code, colour: d.colourOf(code),
+                    x: num(v.trafficLightPositionX), y: num(v.trafficLightPositionY),
+                    arrow: num(v.trafficLightArrow), quality: num(v.qualityRecognitionTrafficLight),
+                    selected: selected || null, map: d.map.last.answer };
+                if (code === null) result = 'Decode error';
+                else if (code === 15) result = 'Object removed';
+                else if (!d.moved) result = 'Waiting for first drive';
+                else if (selected === undefined) result = Number.isFinite(d.speed()) ? 'Moving' : 'Speed unavailable';
+                else if (!selected) result = 'No candidate ahead';
+                else if (!d.colourOf(selected.code)) result = 'Unmapped color';
+                else if (!selected.placed && d.colourOf(selected.code) !== 'green' && t - d.greenAt <= CAM_MIX_MS) result = 'Green held';
+                else if (raw.map === false) result = 'No mapped light';
+            }
+        } catch (_) { result = 'Decode error'; }
+        raw.go = go;
+        raw.decoded = result !== 'Decode error';
+        if (!raw.decoded) s.decode++;
+        this.receive(key, t, raw, result);
     }
     expire(t) {
         this.objects.forEach((f, id) => { if (!fresh(t, f.at)) this.objects.delete(id); });
         if (this.recording && t - this.started >= WINDOW_MS) this.finish(t);
     }
-    receive(key, t, raw, result, counted) {
+    receive(key, t, raw, result) {
         this.expire(t);
         const service = this.sources[key], d = this.detector;
         const stage = this.hub.live.stage;
-        const speed = fresh(t, this.hub.sampleTimes.speedKmh) ? number(this.hub.live.speedKmh) : null;
-        if (result === 'Speed unavailable' && stage !== 'D') result = 'Drive required';
+        const speed = number(this.hub.live.speedKmh);
         const frame = Object.assign({ at: t, source: key, stage: stage || null, speed, result,
-            alert: d.shown, armed: d.armed }, raw);
+            alert: d.state && d.state.colour, armed: t - d.redAt <= RED_KEEP_MS }, raw);
         const camera = key === 'camera';
         const prev = camera ? this.objects.get(frame.id) : service.last;
         if (camera && Number.isInteger(frame.id) && frame.id >= 0 && frame.id < 255) {
@@ -107,8 +157,7 @@ class KafasDiagnostics {
                 fromColour: prev.colour, toColour: frame.colour });
             if (this.transitions.length > 10) this.transitions.pop();
         }
-        if (!counted) service.count++;
-        if (service.available !== false) service.status = 'Connected';
+        if (!service.subscriptionError && service.available !== false) service.status = 'Connected';
         if (valid(frame.code) || (camera && frame.code === 15)) service.raw[frame.code] = (service.raw[frame.code] || 0) + 1;
         if (result) {
             service.rejects++;
@@ -123,22 +172,31 @@ class KafasDiagnostics {
     }
     snapshot(now) {
         const d = this.detector, s = this.ctx.settings;
-        const votes = Object.keys(d ? d.votes : {}).map(k => ({ codes: JSON.parse(k), count: d.votes[k] }))
-            .sort((a, b) => b.count - a.count);
+        const counts = d && d.votes;
+        const ranked = kind => Object.keys(counts ? counts[kind] : {}).map(Number)
+            .sort((a, b) => counts[kind][b] - counts[kind][a]);
+        const votes = ranked('green').map(green => ({
+            codes: { green, red: ranked('red')[0], yellow: ranked('yellow')[0] }, count: counts.green[green],
+        }));
         const lead = votes.length ? votes[0].count - (votes.length > 1 ? votes[1].count : 0) : 0;
         const profile = s.get('lightProfile') || 'auto';
-        const saved = d ? d.learned : s.get('_lightCodes') || null;
-        const codes = profile === 'a' ? { red: [1, 2], green: 3 } : profile === 'b' ? { red: 0, green: 2 } : saved;
-        const track = d && d.track && fresh(now, d.track.at) ? d.track : null;
+        const stored = s.get('_upstreamLightCodes');
+        const saved = d ? (d.learned.green === null ? null : d.learned) :
+            (stored === undefined ? s.get('_lightCodes') : stored) || null;
+        const codes = d && profile !== 'auto' ? { green: d.table().green,
+            red: Array.from({ length: 15 }, (_, i) => i).filter(c => d.colourOf(c) === 'red') } : saved;
+        const state = d && d.shown();
+        const candidate = d && d.cam;
         let objects = 0;
         this.objects.forEach(f => { if (fresh(now, f.at)) objects++; });
         return {
             since: this.since, duration: Math.max(0, Math.floor((now - this.since) / 1000)) || 0,
             drove: this.drove, alerts: this.alerts, at: now, active: Boolean(d), sources: this.sources, objects, transitions: this.transitions,
             profile, codes, saved, votes, lead, learning: profile !== 'auto' ? 'Manual' : saved ? 'Learned' : d ? 'Learning' : 'Off',
-            source: track ? (track.id === 'native' ? 'native' : 'camera') : null,
-            colour: track && track.colour, confirmed: Boolean(track && track.confirmed),
-            armed: Boolean(track && d.armed), alert: track && d.shown,
+            source: d && d.last ? d.source : null, colour: state && state.colour, confirmed: !!state,
+            armed: !!d && now - d.redAt <= RED_KEEP_MS, alert: state && state.colour,
+            state, last: d && d.last, camera: candidate, voteCounts: counts,
+            emitted: this.emitted, rendered: this.renderAt, output: this.output,
             recording: this.recording, started: this.started, stopped: this.stopped, total: this.total,
         };
     }
@@ -238,7 +296,10 @@ function drawDiagnostics(diag, now, row, tr) {
     const state = s.source ? tr(s.source) + ' | ' + tr(s.colour || 'Unknown') + ' | ' + tr(s.confirmed ? 'Confirmed' : 'Pending') : '--';
     put('STATE', 'Current signal', state);
     put('ALERT', 'Detector alert', !s.active ? tr('Enable Green Light Alert') :
-        tr(s.alert || 'Idle') + ' | ' + tr(s.armed ? 'Armed' : 'Not armed'));
+        (s.state && s.state.go ? 'GO' : tr(s.alert || 'Idle')) + ' | ' + tr(s.armed ? 'Armed' : 'Not armed'));
+    const selected = f.selected || {}, output = s.output || {};
+    put('SELECTION', 'Selected code / Score / Map', [display(selected.code), display(selected.score), flag(f.map)].join(' / '));
+    put('OUTPUT', 'GO / Cluster / HUD / Map mode', [time(s.emitted), display(output.clusterStatus), display(output.hudStatus), display(output.mode)].join(' / '));
     put('REJECT', 'Last camera rejection', reject(cam));
     put('NATIVE_REJECT', 'Last BMW rejection', reject(native));
     const remaining = s.recording ? ' ' + Math.max(0, Math.ceil((WINDOW_MS - now + s.started) / 1000)) + ' s' : '';

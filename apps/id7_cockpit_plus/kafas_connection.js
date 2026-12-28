@@ -1,179 +1,112 @@
 'use strict';
-const FORESIGHT = 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl';
+// Observe the detector's own watch and proxy calls. No second listener or provider poll.
 const CAMERA = 'de.bmw.environmentalmodel.TrafficLightRecognitionFrontCameraLegacy';
+const FORESIGHT = 'de.bmw.dass.driverassistanceapplications.TrafficSignDisplayControl';
 
-// Retain the kit's serialized native operations. watch() hides subscription
-// errors and merges getter values with notifications, so keep the two apart.
-function errorCode(e) {
-    const text = String(e && (e.code || e.message) || '');
-    return /timeout|timed out/i.test(text) ? 'Timeout' : /denied|permission/i.test(text) ? 'Denied' :
-        /not available|absent/i.test(text) ? 'Unavailable' : 'Failed';
+function provider(s, up) {
+    if (s.available !== up) s.changed = Date.now();
+    s.available = up;
+    if (!s.subscriptionError) s.status = up ? 'Connected' : 'Unavailable';
+    if (up) s.connected = Date.now();
 }
-function dispose(p) {
-    if (p && p.shutdown) {
-        try { return Promise.resolve(p.shutdown()).catch(() => {}); }
-        catch (_) { /* subscription epoch already invalid */ }
-    }
+function fail(s, key, e) {
+    s.errors++;
+    s[key] = String(e.message || e).slice(0, 120);
+    s.status = key === 'subscriptionError' ? 'Subscription error' :
+        /no SOME.IP config/.test(s[key]) ? 'Missing configuration' : 'Proxy failed';
+    if (s.status === 'Missing configuration') s.config = false;
 }
+function subscribed(s) {
+    s.subscribed = true;
+    s.successes++;
+    s.status = s.available == null ? 'Waiting for provider' : s.available ? 'Connected' : 'Unavailable';
+}
+function close(p) {
+    if (p && p.shutdown) return Promise.resolve().then(() => p.shutdown()).catch(() => {});
+}
+
 class Connection {
-    constructor(owner, key) {
-        this.owner = owner;
-        this.key = key;
-        this.camera = key === 'camera';
-        this.s = owner.diagnostics.sources[key];
-        this.signal = owner.ctx.signals;
-        this.failures = 0;
-        this.due = 0;
-        this.epoch = 0;
+    constructor(ctx, diag) {
+        this.ctx = ctx;
+        this.diag = diag;
+        this.sources = diag.sources;
+        this.handles = [];
+    }
+    receive(key, fn, v) {
+        if (this.closed) return;
+        const d = this.diag.detector;
+        d.selection = undefined;
+        const previousGo = d.lastGo;
+        try { fn(v); }
+        finally {
+            try { this.diag.observe(key, d, v, previousGo !== d.lastGo); }
+            catch (e) { this.ctx.log.warn('KAFAS observation: ' + e); }
+        }
+    }
+    async watch(iface, instance, handlers, log) {
+        const s = this.sources.native;
+        s.attempts++;
+        const observe = (event, value) => {
+            if (this.closed) return;
+            if (event === 'availability') provider(s, value);
+            if (event === 'registered' && s.callback !== 'Failed') s.callback = 'Active';
+            if (event === 'callback') s.callback = value ? 'Active' : 'Failed';
+            if (event === 'subscription') fail(s, 'subscriptionError', value);
+            if (event === 'readError') { s.errors++; s.readError = String(value).slice(0, 120); }
+            if (event === 'initial') s.initial = s.last && s.last.code;
+        };
+        const watch = await this.ctx.signals.watch(iface, instance, {
+            displayForesight: v => this.receive('native', handlers.displayForesight, v),
+        }, log, { observe });
+        if (this.closed) { await close(watch); return watch; }
+        this.handles.push(watch);
+        if (watch.error) fail(s, 'connectionError', watch.error);
+        else {
+            s.proxy = s.config = true;
+            if (watch.available) provider(s, true);
+            if (!s.subscriptionError) subscribed(s);
+        }
+        return watch;
+    }
+    async proxy(iface, instance) {
+        if (this.closed) throw Error('Stopped');
+        const s = iface === CAMERA && this.sources.camera;
+        if (s) s.attempts++;
+        try {
+            const p = await this.ctx.signals.proxy(iface, instance);
+            if (this.closed) { await close(p); return p; }
+            this.handles.push(p);
+            if (s) s.proxy = s.config = true;
+            return p;
+        } catch (e) {
+            if (s) fail(s, 'connectionError', e);
+            throw e;
+        }
+    }
+    async on(p, name, fn, log) {
+        if (this.closed) return;
+        const s = this.sources.camera;
+        try {
+            await this.ctx.signals.on(p, name, v => this.receive('camera', fn, v), log);
+            if (!this.closed) subscribed(s);
+        } catch (e) { fail(s, 'subscriptionError', e); throw e; }
+    }
+    async onAvailable(p, fn) {
+        if (this.closed) return;
+        const s = this.sources.camera;
+        try {
+            await this.ctx.signals.onAvailable(p, up => {
+                if (!this.closed) { fn(up); provider(s, up); }
+            });
+            s.callback = 'Active';
+        } catch (e) { s.callback = 'Failed'; s.errors++; throw e; }
+    }
+    call(...args) {
+        if (!this.closed && this.ctx.settings.get('lightGong')) return this.ctx.signals.call(...args);
     }
     close() {
-        this.epoch++;
-        this.due = Infinity;
-        this.ready = false;
-        const closing = dispose(this.p);
-        if (closing) this.owner.closing[this.key] = closing;
-        this.p = null;
-        this.s.proxy = this.s.subscribed = false;
-    }
-    restart() {
-        this.close();
-        this.due = 0;
-        this.s.status = 'Reconnecting';
-        this.owner.diagnostics.breakStream(this.key);
-    }
-    fail(stage, e) {
-        const s = this.s;
-        this.restart();
-        s.status = stage;
-        s.errors++;
-        if (stage === 'Subscription error') s.subscriptionError = errorCode(e);
-        else s.connectionError = stage + ' ' + errorCode(e);
-        s.lastError = stage === 'Subscription error' ? 'Subscribe ' + s.subscriptionError : s.connectionError;
-        const d = this.owner.detector;
-        const source = d && d.track && d.track.id === 'native' ? 'native' : 'camera';
-        if (d && source === this.key) d.clear();
-        this.due = Date.now() + Math.min(120000, 2000 * Math.pow(2, Math.min(this.failures++, 6))) + (this.camera ? 0 : 750);
-    }
-    tick(t) {
-        if (this.ready && this.s.available && t >= this.stableAt) this.failures = 0;
-        if (t >= this.due) {
-            this.due = Infinity;
-            this.connect(++this.epoch);
-        } else if (this.ready && t >= this.poll && this.p.isAvailable) {
-            this.poll = t + 5000;
-            try { this.availability(!!this.p.isAvailable()); }
-            catch (e) { this.fail('Proxy failed', e); }
-        }
-    }
-    availability(on) {
-        const s = this.s;
-        if (s.available === on) return;
-        const lost = s.available === true && !on;
-        s.available = on;
-        s.changed = Date.now();
-        if (lost) return this.fail('Unavailable', Error('absent'));
-        if (!on || s.subscribed) s.status = on ? 'Connected' : 'Unavailable';
-        if (on && this.ready) this.connected();
-    }
-    connected() {
-        const s = this.s, epoch = this.epoch, count = s.count;
-        s.connected = Date.now();
-        this.stableAt = s.connected + 30000;
-        if (!this.getter || count !== this.baseline) return;
-        // An old field cache is useful evidence only. It cannot arm, confirm
-        // or override an event, even if the reply races a newer notification.
-        Promise.resolve().then(() => {
-            if (epoch === this.epoch) return this.p.getValue(this.field, 3000);
-        }).then(v => {
-            if (epoch === this.epoch && count === s.count) s.initial = this.owner.detector.decode('native', v).code;
-        }).catch(e => {
-            if (epoch !== this.epoch) return;
-            s.readError = errorCode(e);
-            s.lastError = 'Read ' + s.readError;
-            s.errors++;
-        });
-    }
-    async connect(epoch) {
-        const s = this.s, sig = this.signal, active = () => epoch === this.epoch;
-        const field = this.field = this.camera ? 'RecognitionTrafficLightCamera' : 'displayForesight';
-        const iface = s.iface;
-        if (s.attempts) s.retries++;
-        s.attempts++;
-        s.status = s.retries ? 'Reconnecting' : 'Connecting';
-        s.callback = 'Unknown';
-        s.available = null;
-        s.initial = null;
-        s.current = false;
-        this.baseline = s.count;
-        let stage = 'Missing configuration';
-        try {
-            if (this.owner.closing[this.key]) await this.owner.closing[this.key];
-            if (!active()) return;
-            s.config = null;
-            if (sig.loadConfig) {
-                s.config = false;
-                const cfg = sig.loadConfig(iface);
-                const members = this.camera ? cfg.events : cfg.fields;
-                if (members && !Array.isArray(members) && !members[field]) throw Error('Missing member');
-                this.getter = !this.camera && members && members[field] && members[field].getter;
-                s.config = true;
-            }
-            stage = 'Proxy failed';
-            const p = await sig.proxy(iface, '1');
-            if (!active()) return dispose(p);
-            this.p = p;
-            s.proxy = true;
-            const listen = async () => {
-                if (!sig.onAvailable) return;
-                try {
-                    await sig.onAvailable(p, on => { if (active()) this.availability(on); }, true);
-                    if (active()) s.callback = 'Active';
-                } catch (e) {
-                    if (active()) {
-                        s.callback = errorCode(e);
-                        s.lastError = s.connectionError = 'Availability ' + s.callback;
-                        s.errors++;
-                    }
-                }
-            };
-            if (!this.camera && sig.onAvailable) await listen();
-            if (!active()) return;
-            stage = 'Subscription error';
-            await sig.on(p, field, v => { if (active()) this.receive(v); }, this.owner.ctx.log);
-            if (!active()) return;
-            s.subscribed = true;
-            s.successes++;
-            if (this.camera) await listen();
-            if (!active()) return;
-            this.poll = Date.now() + 5000;
-            stage = 'Proxy failed';
-            if (p.isAvailable) this.availability(!!p.isAvailable());
-            if (!active()) return;
-            this.ready = true;
-            if (s.available) {
-                s.status = 'Connected';
-                this.connected();
-            }
-            else if (s.available === null) s.status = 'Waiting for data';
-        } catch (e) { if (active()) this.fail(stage, e); }
-    }
-    receive(v) {
-        const o = this.owner, d = o.detector, s = this.s, t = Date.now();
-        s.count++;
-        s.received = t;
-        s.current = true;
-        this.failures = 0;
-        let frame = {}, reason;
-        try {
-            frame = d.decode(this.key, v);
-            if (!v || typeof v !== 'object' || !Number.isInteger(frame.code)) throw Error('Invalid payload');
-            reason = s.available === false ? 'Unavailable' : d[this.key](v, t, o.speed(t), frame);
-        } catch (_) {
-            s.decode++;
-            reason = 'Decode error';
-            if (!d.track || (d.track.id === 'native') !== this.camera) d.clear();
-        }
-        o.diagnostics.receive(this.key, t, frame, reason || null, true);
+        this.closed = true;
+        return Promise.all(this.handles.map(close));
     }
 }
 module.exports = { Connection, CAMERA, FORESIGHT };

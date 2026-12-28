@@ -534,7 +534,13 @@ def build(app_id, language='en', omit_sdk=False):
         os.makedirs(os.path.join(src, 'node_modules', 'oap-sdk'))
 
     manifest = manifest_for(json.loads(json.dumps(spec)))
+    # Refuse a partial Green Light build instead of silently dropping a source.
+    lights = {i: copy.deepcopy(manifest['proxies'][i]) for i, fields in spec.get('signals', {}).items()
+              if isinstance(fields, dict) and fields.get('_optional', '').startswith('Green Light Alert')}
     missing = fit_to_unit(manifest, spec)
+    for iface, requested in lights.items():
+        if manifest['proxies'].get(iface) != requested:
+            raise SystemExit('Unit catalog cannot provide Green Light Alert interface: ' + iface)
     for what, loses in missing.items():
         print('  this unit has no %s - built without it: %s' % (what, loses))
     xml, uidesc, strings_en, state_ids = build_ui(spec_en, 'en')
@@ -615,7 +621,7 @@ def build(app_id, language='en', omit_sdk=False):
     for f in os.listdir(adir):
         if f.endswith('.js'):
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', 'app.js' if f == 'main.js' else f))
-        elif f.endswith(('.wasm', '.wad')) or f in ('LICENSE', 'NOTICE'):
+        elif f.endswith(('.wasm', '.wad')) or f in ('LICENSE', 'NOTICE', 'LICENSE-road-sight.txt'):
             # files the app reads as they are (doom: the game as WebAssembly, its data, its licences)
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', f))
         elif os.path.isdir(os.path.join(adir, f)):

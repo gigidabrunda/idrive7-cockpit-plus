@@ -22,7 +22,7 @@ function place(r, hud, occupied) {
     }
     return null;
 }
-function paint(cv, data, opacity, draw) {
+function paint(cv, data, opacity, draw, go) {
     const w = cv.w, h = cv.h;
     cv.clear([0, 0, 0, 0]);
     if (opacity) cv.roundRect(0, 0, w, h, h * 0.28, [9, 16, 25, Math.round(255 * opacity / 100)]);
@@ -48,7 +48,7 @@ function paint(cv, data, opacity, draw) {
         const label = { green: 'Green light', red: 'Red light', yellow: 'Yellow light', preview: 'Preview' };
         cv.circle(h * 0.52, h / 2, h * 0.28, '#121d28');
         cv.circle(h * 0.52, h / 2, h * 0.21, rgb[data]);
-        line(tr(label[data]), w * 0.60, h * 0.64, h * 0.39, w * 0.69, '#ffffff');
+        line(go ? 'GO' : tr(label[data]), w * 0.60, h * 0.64, h * 0.39, w * 0.69, '#ffffff');
     }
 }
 function renderWidgets(renderer, model, s, now, env) {
@@ -90,9 +90,10 @@ function renderWidgets(renderer, model, s, now, env) {
         if (!l) return;
         occupied[target].push(box);
         const opacity = Number.isFinite(s[name + 'Opacity']) ? clamp(s[name + 'Opacity'], 0, 100) : 70;
-        const key = JSON.stringify([data, opacity, getLanguage()]);
+        const go = data === 'green' && model.lightGo;
+        const key = JSON.stringify([data, opacity, getLanguage(), go]);
         if (key !== l._renderedKey || (renderer.cr && !l.prevBuf)) {
-            paint(l.cv, data, opacity, env.draw);
+            paint(l.cv, data, opacity, env.draw, go);
             renderer._upload(name);
             l._renderedKey = key;
         }
@@ -101,7 +102,7 @@ function renderWidgets(renderer, model, s, now, env) {
     const infoOn = s.infoEnabled || model.infoPreview;
     const cells = infoOn && env.panel ? readings(t, model.profile, model.units, s, now) : null;
     show('info', cells, env.panel, infoOn);
-    show('lightCluster', light, env.panel, model.lightPreview || (s.lightEnabled && s.lightClusterShow));
+    show('lightCluster', light, env.panel || (env.nativeLight && !!light), model.lightPreview || (s.lightEnabled && s.lightClusterShow));
     show('lightHud', light, env.hud, model.lightPreview || (s.lightEnabled && s.lightHudShow));
 }
 module.exports = { renderWidgets, place, paint };

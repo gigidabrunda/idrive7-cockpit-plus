@@ -113,9 +113,36 @@ function verifyPackage(stageDir, tgzPath, appSpec, production) {
         proxies[CAMERA].instances !== '1' || proxies[FORESIGHT].instances !== '1' ||
         !proxies[CAMERA].broadcasts.includes('RecognitionTrafficLightCamera') ||
         proxies[FORESIGHT].attributes.displayForesight !== 's') throw Error('Invalid KAFAS signal manifest');
-    for (const file of ['green_light', 'kafas_connection', 'kafas_history', 'kafas_diagnostics', 'kafas_report']) {
-      if (!entries.has('package/javascript/' + file + '.js')) throw Error('Missing ' + file);
+    const pkg = JSON.parse(entries.get('package/package.json'));
+    if (pkg.name !== appSpec.id || pkg.version !== appSpec.version || pkg.mguAppStartType !== 'autostart' ||
+        pkg.oapAppSettings.someipManifest !== 'manifest.json' ||
+        proxies['de.bmw.infotainment.vehicle.Vehicle2'].attributes.statusCarSpeed2 !== 'rs')
+      throw Error('Invalid background app settings or speed subscription');
+    const kit = path.dirname(path.dirname(BUILD_PY));
+    if (!fs.readFileSync(path.join(kit, 'platform/permissions.json')).equals(entries.get('package/permissions.json')))
+      throw Error('Incorrect platform permissions');
+    for (const [iface, fields] of Object.entries(appSpec.signals)) {
+      if (!/^Green Light Alert/.test(fields._optional)) continue;
+      const proxy = proxies[iface];
+      if (!spec.optional[iface] || !proxy || proxy.instances !== (fields._instances || '1'))
+        throw Error('Missing Green Light service ' + iface);
+      for (const [field, access] of Object.entries(fields)) {
+        if (!field.startsWith('_') && proxy.attributes[field] !== access) throw Error('Missing ' + field);
+      }
+      for (const method of fields._methods || []) {
+        if (!proxy.methods.includes(method)) throw Error('Missing ' + method);
+      }
     }
+    const files = ['green_light.js', 'light_service.js', 'light_map.js', 'LICENSE-road-sight.txt',
+      'kafas_connection.js', 'kafas_history.js', 'kafas_diagnostics.js', 'kafas_report.js',
+      'road_services.js', 'road_collector.js', 'road_flatten.js', 'road_mapstore.js', 'road_osm.js', 'road_position.js'];
+    for (const file of files) {
+      if (!fs.readFileSync(path.join(APP_DIR, file)).equals(entries.get('package/javascript/' + file)))
+        throw Error('Missing or changed ' + file);
+    }
+    if (!entries.get('package/javascript/app.js').includes("require('./light_service')") ||
+        !fs.readFileSync(path.join(kit, 'runtime/signals.js')).equals(entries.get('package/javascript/kit/signals.js')))
+      throw Error('Unexpected Green Light startup or runtime');
   }
   const hasSdk = names.some((f) => f.includes('oap-sdk'));
   if (hasSdk) {

@@ -15,7 +15,7 @@ const { t: tr, getLanguage, setLanguage } = require('./kit/i18n');
 const { installStockBmwFonts, getFontStatus } = require('./bmw_font');
 const { SignalHub } = require('./signals');
 const { drawDiagnostics } = require('./kafas_diagnostics');
-const { GreenLight } = require('./green_light');
+const { GreenLight } = require('./light_service');
 const { EfficiencyTracker } = require('./efficiency');
 const { VehicleProfile } = require('./vehicle_profile');
 const { OverlayRenderer } = require('./overlay_renderer');
@@ -229,14 +229,15 @@ function createBackgroundRuntime(bg) {
             const speedAge = now - hub.sampleTimes.speedKmh;
             const parked = !hub.live.carLocked && (benchDemo || (hub.live.stage === 'P' &&
                 hub.live.speedKmh === 0 && speedAge >= 0 && speedAge <= 1000));
-            return { telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec, light,
+            return { telemetry, units, profile, efficiency, previewAlert, alertPreviewRemSec, light, lightGo: lights.highlight(now),
                 locked: hub.live.carLocked, infoPreview: parked && state.infoUntil > now,
                 lightPreview: parked && state.lightUntil > now };
         },
         tick(nowMs, forceUi) {
             const now = typeof nowMs === 'number' ? nowMs : Date.now();
             const model = state.computeModel(now);
-            renderer.render(model, settings.values, now);
+            try { renderer.render(model, settings.values, now); }
+            finally { lights.diagnostics.rendered(renderer, model, now); }
             const animating = Boolean(model.telemetry && model.telemetry.hudNav && model.telemetry.hudNav.laneAnimating);
             syncLaneAnimTimer(animating);
             syncMediaMarqueeTimer(Boolean(renderer.mediaMarqueeActive));
@@ -334,6 +335,7 @@ function createBackgroundRuntime(bg) {
         } catch (e) { log.warn('media fast: ' + (e.message || e)); }
     };
 
+    lights.onShow = () => state.tick(Date.now(), false);
     hub.onCallStateChange = () => {
         try { state.tick(Date.now(), false); } catch (e) { log.warn('call tick: ' + (e.message || e)); }
     };
@@ -356,7 +358,7 @@ function createBackgroundRuntime(bg) {
     hub.syncDemand(settings.values, { diagVisible: false });
 
     settings.onChange((key) => {
-        if (key === 'lightProfile' || (key === '_lightCodes' && !settings.get(key))) lights.stop();
+        if (key === '_upstreamLightCodes' && !settings.get(key)) lights.stop();
         if (key === 'lightEnabled') state.lightUntil = 0;
         if (key === 'infoEnabled') state.infoUntil = 0;
         setLanguage(settings.get('uiLanguage') || 'auto');
@@ -951,10 +953,10 @@ mgu.run({
                     if (settings.get(it.key) !== it.default) settings.set(it.key, it.default);
                 });
                 runtime[prefix + 'Until'] = 0;
-                if (index) settings.set('_lightCodes', null);
+                if (index) settings.set('_upstreamLightCodes', null);
             });
         });
-        ui.onClick('BTN_LEARN', () => settings.set('_lightCodes', null));
+        ui.onClick('BTN_LEARN', () => settings.set('_upstreamLightCodes', null));
         ui.onClick('BTN_TEST_GONG', async () => {
             const ok = await runtime.lights.gong(true);
             ui.text('BTN_TEST_GONG', tr(ok ? 'Gong requested' : 'Gong unavailable - enable in Park'));
