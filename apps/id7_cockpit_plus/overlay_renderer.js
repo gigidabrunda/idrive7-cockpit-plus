@@ -1072,6 +1072,7 @@ class OverlayRenderer {
         this.socketPath = o.socketPath || process.env.COCKPIT_PLUS_SOCKET || process.env.CLUSTER_METRICS_SOCKET || process.env.HUD_CLUSTER_SOCKET || DEFAULT_PATH;
         this.confDir = o.confDir || process.env.CLUSTER_RENDER_CONF_DIR || DEFAULT_CONF_DIR;
         this.crStatusPath = o.crStatusPath || process.env.CLUSTER_RENDER_STATUS_PATH || DEFAULT_CR_STATUS;
+        this._statusWatcher = null;
         this.wazeStatusPath = o.wazeStatusPath || process.env.WAZE_STATUS_PATH || DEFAULT_WAZE_STATUS;
         this.mediaMarqueeActive = false;
         this._marqueeCv = null;
@@ -1088,7 +1089,6 @@ class OverlayRenderer {
         this.layers = {}; // name -> { ref, target, rect, cv, prevBuf, visible }
         this.refused = [];
         this.wazeShowing = false;
-        this.lastWazeCheck = -Infinity;
         this.lastCrStatusCheck = 0;
         this.slotStatus = inspectClusterSlotConfig(this.confDir);
         this.bytesSent = 0;
@@ -1107,6 +1107,7 @@ class OverlayRenderer {
         this._iceChgState = {};
         this._effDisplay = { numAtMs: 0, barFuelL100: null, barEvKmKwh: null, numFuelL100: null, numEvKmKwh: null, mode: '' };
         this._backdropCache = null;
+        this._resetHostRetry();
         this.userMapMode = 'fullview_dials';
         this.hostModeActive = 'native';
         this.crHostLayers = false;
@@ -1138,18 +1139,25 @@ class OverlayRenderer {
         if (this._maskRef) this.mapCr.uniform(this._maskRef, 'u_feather', [live ? this.mapFeatherPx : 0]);
     }
 
+    _resetHostRetry() {
+        this._retryHostAt = 0;
+        this._hostRetryDelay = 1000;
+    }
+
     _clearHosting() {
         this._mapRequested = false;
         this.hostingState = '';
         this.hostingReason = '';
-        this.lastWazeCheck = -Infinity;
         this._hideAutoSpeed();
     }
 
     _hideAutoSpeed() {
+        this._watchAutoSpeed(false);
         const ctx = this._lastSpeedCtx;
         if (!ctx || !ctx.auto || !ctx.show) return;
         ctx.show = false;
+        this.lastSummary.showClusterSpeed = false;
+        this.lastSummary.speedGpuText = false;
         this._setVisible('speed', false);
         this._setSpeedGpuVisible(false);
     }
@@ -1176,7 +1184,9 @@ class OverlayRenderer {
         this.mapCr = cr;
         const fail = reason => {
             if (this.mapCr !== cr) return;
-            this.crHostMask = false;
+            // A request failure says nothing about the main socket's capabilities.
+            this._retryHostAt = this._hostTick + this._hostRetryDelay;
+            this._hostRetryDelay = Math.min(30000, this._hostRetryDelay * 2);
             this._dropMask();
             this._recordRefusal('FullView: ' + reason);
         };
@@ -1206,9 +1216,9 @@ class OverlayRenderer {
             this.hostingState = String(ev && ev.state || '');
             this.hostingReason = String(ev && ev.reason || '');
             if (this.hostingState === prev) return;
-            this.lastWazeCheck = -Infinity;
             this._updateMask();
-            if (!this.isMapHostedLive()) this._hideAutoSpeed();
+            if (this.isMapHostedLive()) this._resetHostRetry();
+            else this._hideAutoSpeed();
             if (typeof this.onHostStateChange === 'function') this.onHostStateChange();
         });
         cr.on('refused', (op, ref, reason) => fail(op + ' ref=' + ref + ': ' + reason));
@@ -1224,7 +1234,8 @@ class OverlayRenderer {
         this.log.warn('cluster-render refused ' + msg);
     }
 
-    _syncMapHost(mode, featherMode, panelAllowed, customFeatherPx) {
+    _syncMapHost(mode, featherMode, panelAllowed, customFeatherPx, now) {
+        this._hostTick = now;
         this.userMapMode = mode;
         const wants = panelAllowed && mode === 'fullview_dials' &&
             (!this.cr || (this.ready && this.crHostMask));
@@ -1236,7 +1247,12 @@ class OverlayRenderer {
         this.mapFeatherPx = feather;
         if (!this.cr) return;
         if (!wants) {
+            this._resetHostRetry();
             this._dropMask();
+            return;
+        }
+        if (!this.mapCr && now < this._retryHostAt) {
+            this.hostModeActive = 'native';
             return;
         }
         if (!this.mapCr) this._openMapHost();
@@ -1261,9 +1277,38 @@ class OverlayRenderer {
         return Object.keys(this.layers).length + (this._maskRef ? 1 : 0);
     }
 
-    _readWazeStatus(nowMs) {
-        if (nowMs - this.lastWazeCheck < 500) return this.wazeShowing;
-        this.lastWazeCheck = nowMs;
+    _watchAutoSpeed(active) {
+        if (!active) {
+            if (this._statusWatcher) this._statusWatcher.close();
+            this._statusWatcher = null;
+            return;
+        }
+        if (this._statusWatcher) return;
+        // The producer renames a temporary file over status.json. Watch its
+        // directory so replacement does not leave us watching the old inode.
+        const name = path.basename(this.wazeStatusPath);
+        try {
+            const watcher = fs.watch(path.dirname(this.wazeStatusPath), { persistent: false }, (event, file) => {
+                if (this._statusWatcher !== watcher || (file && file !== name)) return;
+                this._readWazeStatus();
+                if (!this._autoSpeedEligible()) this._hideAutoSpeed();
+            });
+            this._statusWatcher = watcher;
+            watcher.on('error', () => {
+                if (this._statusWatcher === watcher) this._watchAutoSpeed(false);
+            });
+        } catch (e) {
+            // Some MGU filesystems lack notifications. Each draw and speed
+            // event still reads fresh status.
+        }
+    }
+
+    _autoSpeedEligible() {
+        return this.isMapHostedLive() && this.wazeShowing &&
+            this.wazeStatus.target === 'panel' && this.wazeStatus.hosted;
+    }
+
+    _readWazeStatus() {
         try {
             const st = JSON.parse(fs.readFileSync(this.wazeStatusPath, 'utf8'));
             this.wazeStatus = st && typeof st === 'object' ? {
@@ -1450,7 +1495,11 @@ class OverlayRenderer {
         const targetPref = s.displayTarget || 'both';
         const wantHud = enabled && (targetPref === 'both' || targetPref === 'hud');
         const wantCluster = enabled && (targetPref === 'both' || targetPref === 'cluster');
-        const wazeOn = this._readWazeStatus(now);
+        const speedMode = s.clusterSpeedOverlay;
+        const autoSpeed = speedMode !== true && speedMode !== 'on' && speedMode !== false && speedMode !== 'off';
+        // Subscribe before reading so a replacement during this draw cannot be missed.
+        this._watchAutoSpeed(wantCluster && autoSpeed && this.isMapHostedLive());
+        const wazeOn = this._readWazeStatus();
 
         const units = model.units;
         const profile = model.profile;
@@ -1511,7 +1560,7 @@ class OverlayRenderer {
             showMapOverlay = !canPanel && s.fallbackMapBar !== false && wazeOn && !phoneCallYield;
         }
         const wantHostMode = (panelAllowed && !isOuterOnlyMode) ? rawMapMode : 'native';
-        this._syncMapHost(wantHostMode, s.mapBezelFeather || 'standard', panelAllowed && !isOuterOnlyMode, s.mapBezelFeatherCustomPx);
+        this._syncMapHost(wantHostMode, s.mapBezelFeather || 'standard', panelAllowed && !isOuterOnlyMode, s.mapBezelFeatherCustomPx, now);
 
         let hudYieldedToNav = false;
         let hudYieldReason = '';
@@ -1561,10 +1610,8 @@ class OverlayRenderer {
         const cornerLeftMode = s.cornerLeftDisplay || 'oil_cool';
         const hvSocGaugeEnabled = !safeMinimal && s.hvSocGauge !== false;
         const cabinTempEnabled = !safeMinimal && s.cabinTempDisplay !== false;
-        const speedMode = s.clusterSpeedOverlay;
         // A live host only grants placement. The producer confirms the video.
-        const autoSpeedEligible = this.isMapHostedLive() && wazeOn &&
-            this.wazeStatus.target === 'panel' && this.wazeStatus.hosted;
+        const autoSpeedEligible = this._autoSpeedEligible();
         const speedSettingOn = isPureNativeMode ? false
             : ((speedMode === false || speedMode === 'off') ? false
                 : ((speedMode === true || speedMode === 'on') ? true : autoSpeedEligible));
@@ -1829,6 +1876,7 @@ class OverlayRenderer {
             standbyRescue: this.standbyRescue,
             crHostLayers: this.crHostLayers,
             crHostMask: this.crHostMask,
+            fullviewRetrying: wantHostMode === 'fullview_dials' && this._retryHostAt > 0,
             fullviewUnsupported: wantHostMode === 'fullview_dials' && this.ready && !supportsFullView(this.cr),
             crRenderState: this.crRenderState,
             bezelMaskMode: this.bezelMaskMode,
@@ -1919,7 +1967,7 @@ class OverlayRenderer {
                     this._upload('speed');
                 }
                 this._lastSpeedCtx = {
-                    auto: speedMode !== true && speedMode !== 'on',
+                    auto: autoSpeed,
                     show: true,
                     spRect,
                     showUnit: showSpdUnit,
@@ -4009,6 +4057,13 @@ class OverlayRenderer {
         if (!ctx || !ctx.show || !this.lastSummary || !this.lastSummary.panelAllowed) return false;
         const s = settingsObj || {};
         if (s.enabled === false) return false;
+        if (ctx.auto) {
+            this._readWazeStatus();
+            if (!this._autoSpeedEligible()) {
+                this._hideAutoSpeed();
+                return false;
+            }
+        }
         const spdFmt = formatSpeed(speedKmh, units, s.speedDisplayOffset);
         if (spdFmt.value === ctx.valStr) return false;
         ctx.valStr = spdFmt.value;
@@ -4224,6 +4279,7 @@ class OverlayRenderer {
     }
 
     close() {
+        this._watchAutoSpeed(false);
         if (this.cr) {
             this._dropMask();
             this.cr.close();
@@ -4231,6 +4287,7 @@ class OverlayRenderer {
         }
         this.connected = false;
         this.ready = false;
+        this._resetHostRetry();
         this.userMapMode = 'fullview_dials';
         this.hostModeActive = 'native';
         this.crHostLayers = false;
@@ -4249,7 +4306,6 @@ class OverlayRenderer {
         this.standbyRescue = false;
         this.wazeStatus = null;
         this.wazeShowing = false;
-        this.lastWazeCheck = -Infinity;
         this.bezelMaskMode = 'off';
         this.lastHudNavKey = '';
         this.lastHudRoadKey = '';

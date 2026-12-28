@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.36 (experimental)
+
+- FullView retries rejected mask and map requests after 1 second, doubling the delay up to 30 seconds. The main screen shows a temporary warning until recovery. Switching out of FullView clears the delay.
+- Auto speed checks the producer status on every draw and speed update. Where filesystem notifications are available, it also hides the overlay when status disappears or stops confirming panel video between draws.
+- Updated the required cluster-render and waze-on-cluster versions to 0.11.6 and 0.21.6 for the iDrive 7 map colour fix.
+
 ## 0.9.34
 
 - Added independent camera and BMW Foresight recovery, manual reconnect, guarded initial field reads and callback counts before decoding.

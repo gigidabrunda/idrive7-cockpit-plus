@@ -558,6 +558,12 @@ mgu.run({
                 return;
             }
 
+            if (sum.fullviewRetrying) {
+                setTwoRow('STATUS_SUMMARY', tr('FullView temporarily unavailable'),
+                    tr('Retrying automatically'));
+                return;
+            }
+
             if (sum.fullviewUnsupported) {
                 setTwoRow('STATUS_SUMMARY', tr('FullView unavailable on this renderer'),
                     tr('Install cluster-render and Maps on cluster from robertnisipeanu/idrive-apps'));

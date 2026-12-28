@@ -325,6 +325,8 @@
   "Action Needed: Stale cluster-render.local.conf": "需要处理：检测到旧版 cluster-render.local.conf",
   "Action Needed: Revert cluster-render.local.conf": "需要处理：请恢复 cluster-render.local.conf",
   "panel_scene_id 0x010004f0 conflicts with map; set panel_scene_id to 0x010004f8": "panel_scene_id 0x010004f0 与地图冲突，请改为 0x010004f8",
+  "FullView temporarily unavailable": "FullView 暂时不可用",
+  "Retrying automatically": "正在自动重试",
   "FullView unavailable on this renderer": "当前渲染器不支持 FullView",
   "Install cluster-render and Maps on cluster from robertnisipeanu/idrive-apps": "请从 robertnisipeanu/idrive-apps 安装 cluster-render 和 Maps on cluster",
   "Slot 0x202 hides Power Gauge; restore panel_slot to 0x203": "槽位 0x202 会遮挡功率表，请恢复 0x203",

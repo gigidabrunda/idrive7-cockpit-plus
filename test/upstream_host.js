@@ -47,6 +47,12 @@ async function run() {
     assert.strictEqual(draw().showClusterSpeed, false, 'the service grants hosts even without a video producer');
     fs.writeFileSync(wazeStatusPath, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
     assert.strictEqual(draw().showClusterSpeed, true);
+    // No draw or speed callback between status loss and GPU layer removal.
+    fs.unlinkSync(wazeStatusPath);
+    await until('automatic speed hidden', () => !renderer._speedGpu.visible);
+    assert.strictEqual(renderer.lastSummary.showClusterSpeed, false);
+    fs.writeFileSync(wazeStatusPath, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
+    assert.strictEqual(draw().showClusterSpeed, true);
     assert.strictEqual(renderer.mapCr.layers.size, 1);
     assert.strictEqual(renderer.mapCr.layers.get(renderer._maskRef).kind, 'effect');
     assert(renderer.cr.layers.size > 1, 'widgets must be present for the stacking regression');

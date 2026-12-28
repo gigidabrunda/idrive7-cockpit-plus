@@ -17,8 +17,8 @@ function mkTempDir() {
 
 function testAppRequiresAndSchema2Catalog() {
   const appJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'id7_cockpit_plus', 'app.json'), 'utf8'));
-  assert.strictEqual(appJson.requires['cluster-render'], '0.11.5');
-  assert.strictEqual(appJson.requires['waze-on-cluster'], '0.21.5');
+  assert.strictEqual(appJson.requires['cluster-render'], '0.11.6');
+  assert.strictEqual(appJson.requires['waze-on-cluster'], '0.21.6');
   assert.strictEqual(appJson.requires['cockpit-fullview'], undefined);
 
   const dryRes = childProcess.execFileSync(
@@ -76,6 +76,69 @@ function fullviewHarness() {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   return { r, calls, model, wazeStatusPath, close };
+}
+
+function testFullViewRetry() {
+  const { r, model, close } = fullviewHarness();
+  const draw = (time, mapHostMode = 'fullview_dials') => {
+    r.render(model, { mapHostMode }, time);
+    return r.lastSummary;
+  };
+  try {
+    draw(1000);
+    const first = r.mapCr;
+    first.emit('layer', r._maskRef, 'shown');
+    first.emit('refused', 'host', 0, 'busy');
+    assert.strictEqual(draw(1100).fullviewRetrying, true);
+    assert.strictEqual(r.lastSummary.fullviewUnsupported, false);
+    assert.strictEqual(r.mapCr, null);
+    draw(2000);
+    const second = r.mapCr;
+    assert(second && second !== first);
+    second.emit('layer', r._maskRef, 'error', 'mask rejected');
+    assert.strictEqual(draw(3100).fullviewRetrying, true);
+    assert.strictEqual(r.mapCr, null, 'back off repeated failures');
+    assert.strictEqual(draw(3200, 'center_panel').fullviewRetrying, false);
+    draw(3300);
+    const third = r.mapCr;
+    assert(third && third !== second);
+    first.emit('refused', 'host', 0, 'late');
+    third.emit('layer', r._maskRef, 'shown');
+    third.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(draw(3400).fullviewRetrying, false);
+    assert(r.isMapHostedLive());
+    third.emit('refused', 'host', 0, 'busy');
+    assert.strictEqual(draw(3500).fullviewRetrying, true);
+    assert.strictEqual(draw(4400).fullviewRetrying, true);
+    assert(r.mapCr);
+    r.mapCr.emit('layer', r._maskRef, 'shown');
+    r.mapCr.emit('hosting', 'map', { state: 'live' });
+    assert.strictEqual(draw(4500).fullviewRetrying, false);
+  } finally { close(); }
+}
+
+function testStatusLoss() {
+  const { r, model, wazeStatusPath, close } = fullviewHarness();
+  const show = () => fs.writeFileSync(wazeStatusPath, JSON.stringify({ state: 'showing', target: 'panel', hosted: 1 }));
+  try {
+    r.render(model, {}, 1000);
+    r.mapCr.emit('layer', r._maskRef, 'shown');
+    r.mapCr.emit('hosting', 'map', { state: 'live' });
+    show();
+    r.render(model, {}, 1001);
+    assert(r.lastSummary.showClusterSpeed);
+    fs.unlinkSync(wazeStatusPath);
+    r.render(model, {}, 1002);
+    assert.strictEqual(r.lastSummary.showClusterSpeed, false);
+    show();
+    r.render(model, {}, 1003);
+    fs.writeFileSync(wazeStatusPath, '{"state":"idle"}');
+    assert.strictEqual(r.renderSpeedFast(85, model.units, {}), false);
+    assert.strictEqual(r.layers.speed.visible, false);
+    assert.strictEqual(r.lastSummary.showClusterSpeed, false);
+    r.render(model, { clusterSpeedOverlay: 'on' }, 1004);
+    assert.strictEqual(r.renderSpeedFast(85, model.units, { clusterSpeedOverlay: 'on' }), true);
+  } finally { close(); }
 }
 
 function testFullViewOwnershipAndSpeed() {
@@ -426,6 +489,8 @@ function main() {
     testAppRequiresAndSchema2Catalog,
     testOverlayRendererFullviewMapHost,
     testFullViewOwnershipAndSpeed,
+    testFullViewRetry,
+    testStatusLoss,
     testClusterWidgetPlateToggles,
     testSimplifiedChineseLocaleAndPackage
   ];
