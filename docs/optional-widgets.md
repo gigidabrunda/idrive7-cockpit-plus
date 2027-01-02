@@ -39,7 +39,7 @@ The default four-cell bar starts at the Turn Card reference (760, 18 on the stan
 | `test/run_tests.js`, `test/optional_widgets_test.js` | Built settings checks and regression cases |
 | `README.md`, `CHANGELOG.md`, `docs/optional-widgets.md` | Usage and validation |
 
-The experimental branch retains cluster-render 0.11.6 and waze-on-cluster 0.21.6. See the [upstream audit](kafas-upstream-audit.md) for source and license details. The following bench notes cover the earlier widget rollout.
+The experimental branch requires cluster-render 0.11.17 and waze-on-cluster 0.21.17. See the [upstream audit](kafas-upstream-audit.md) for source and license details. The following bench notes cover the earlier widget rollout.
 
 ## Verification
 

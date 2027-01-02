@@ -5,11 +5,11 @@
 **BMW iDrive 7 (MGU / KOMBI4 + HUD) FullView Navigation & Digital Cockpit Suite**
 
 > [!WARNING]
-> Experimental **0.9.37** on `experiment/upstream-fullview`. The new mask has only been tested in software. Verify the speed display, dials and warning visibility while parked before driving. Use Pure Stock if the panel looks wrong.
+> Experimental **0.9.38** on `experiment/upstream-fullview`. The new mask has only been tested in software. Verify the speed display, dials and warning visibility while parked before driving. Use Pure Stock if the panel looks wrong.
 
-This branch builds one Cockpit+ app. It uses the original [idrive-apps](https://github.com/robertnisipeanu/idrive-apps/tree/8afcf2122ebf3f38fdda6ef2edf478f88d05b6d8) components. The bundled MPL-2.0 JavaScript client is copied from that revision. No native patch or companion tool is installed by Cockpit+.
+This branch builds one Cockpit+ app. It uses the original [idrive-apps](https://github.com/robertnisipeanu/idrive-apps/tree/9ea2d68e9652025b8d0b99d721b86a940f88b1ef) components. The bundled MPL-2.0 JavaScript client is copied from that revision. No native patch or companion tool is installed by Cockpit+.
 
-### KAFAS Live Diagnostics in v0.9.37
+### KAFAS Live Diagnostics in v0.9.38
 
 Enable **Green Light Alert** and choose **Auto**. For a silent test, switch off the Gong and both displays. Drive normally, shift to Park and open **Green Light Alert → KAFAS Live Diagnostics → Previous Drive + QR**. No recording or JSON extraction is required. **Connection Diagnostics + QR** distinguishes configuration, proxy, subscription, availability and reception. See the [M440i field guide](docs/kafas.md) and [upstream audit](docs/kafas-upstream-audit.md). Vehicle signal availability remains unverified.
 
@@ -39,16 +39,16 @@ These additions have only been tested in software. The light indicator can miss 
 - **HUD (`0x323`) & Apple Maps Pure Map-Only Mode**:
   - CJK street & highway exit banner, lead-car headway, 3-line vitals, vector HUD navigation that yields on OEM junction mini-maps, and pure map-only Apple Maps routing without duplicate grey cards.
 
-### Updating from experimental 0.9.36
+### Updating from experimental 0.9.36 or 0.9.37
 
-Keep the experimental branch selected and use **Settings → Check now** in Store. Update Cockpit+ in place while parked. Keep cluster-render 0.11.6 and waze-on-cluster 0.21.6. Removing the app deletes settings and drive history. See [the field guide](docs/kafas.md) before enabling alerts.
+Keep the experimental branch selected and use **Settings → Check now** in Store. While parked, update cluster-render to 0.11.17 and waze-on-cluster to 0.21.17 or newer from Robert's Releases source, then update Cockpit+ in place. Removing the app deletes settings and drive history. See [the field guide](docs/kafas.md) before enabling alerts.
 
 ### Switching from 0.9.34
 
 1. Park, save screenshots of settings and keep a separate copy of the previous release. Removing an app deletes its local data. Leave Store, updater and mgu-deploy installed. The original tools require mgu-deploy 0.8.35 or newer.
 2. Under Installed, remove old Cockpit+, its FullView Companion, the old Maps on cluster app, then waze-on-cluster 2.9.8 and cluster-render 2.9.11. Stop if another app depends on either tool. Follow any restart prompts. The old versions satisfy numeric minimums but lack the upstream layout protocol.
 3. In **Sources**, remove the `gigidabrunda/idrive7-cockpit-plus` source if already listed. Use **Add source** with the same repository, then **Branch → experiment/upstream-fullview**. The Store only lists a repository once. Keep `robertnisipeanu/idrive-apps` on **Releases**.
-4. Use **Settings → Check now**. Install **Maps on cluster** from Robert's source. Verify cluster-render 0.11.6 and waze-on-cluster 0.21.6 or newer from that source. Then install **Cockpit+ 0.9.37** from the experimental branch. The Store builds the app with mgu-python. See the [source guide](https://github.com/robertnisipeanu/mgu-store#sources).
+4. Use **Settings → Check now**. Install **Maps on cluster** from Robert's source. Verify cluster-render 0.11.17 and waze-on-cluster 0.21.17 or newer from that source. Then install **Cockpit+ 0.9.38** from the experimental branch. The Store builds the app with mgu-python. See the [source guide](https://github.com/robertnisipeanu/mgu-store#sources).
 5. Restart the head unit, select Instrument cluster → Central display area → Map view and reconnect the phone. Select FullView Map. The layout is negotiated on phone connection. Check both edges, day/night modes, call recovery, Center and Pure Stock. Stock zoom and standby now follow upstream defaults. On Android Auto use 5 GHz for this layout.
 
 ### Return to Releases

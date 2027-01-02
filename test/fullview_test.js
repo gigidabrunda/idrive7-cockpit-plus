@@ -17,8 +17,8 @@ function mkTempDir() {
 
 function testAppRequiresAndSchema2Catalog() {
   const appJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'id7_cockpit_plus', 'app.json'), 'utf8'));
-  assert.strictEqual(appJson.requires['cluster-render'], '0.11.6');
-  assert.strictEqual(appJson.requires['waze-on-cluster'], '0.21.6');
+  assert.strictEqual(appJson.requires['cluster-render'], '0.11.17');
+  assert.strictEqual(appJson.requires['waze-on-cluster'], '0.21.17');
   assert.strictEqual(appJson.requires['cockpit-fullview'], undefined);
 
   const dryRes = childProcess.execFileSync(

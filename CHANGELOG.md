@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.38 (experimental)
+
+- Require cluster-render 0.11.17 and waze-on-cluster 0.21.17. Updated the bundled renderer client to the same upstream revision.
+
 ## 0.9.37 (experimental)
 
 - Ported Cluster Functions 0.14.1 Green Light Alert, including BMW getter handling, camera scoring, shared red memory, per-color learning and the local map check. See [the comparison](docs/kafas-upstream-audit.md).

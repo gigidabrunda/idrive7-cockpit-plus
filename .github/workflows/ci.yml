@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: robertnisipeanu/idrive-apps
-          ref: 8afcf2122ebf3f38fdda6ef2edf478f88d05b6d8
+          ref: 9ea2d68e9652025b8d0b99d721b86a940f88b1ef
           path: .upstream
           persist-credentials: false
 
